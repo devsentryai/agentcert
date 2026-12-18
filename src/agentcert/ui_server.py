@@ -497,6 +497,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         <a href="/" class="hide-sm">Overview</a>
         <a href="/platform/" class="hide-sm">DevSentry Core</a>
         <a href="/agentcert/" class="active">AgentCert Registry</a>
+        <a href="/advisories/" class="hide-sm">Advisories (3)</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
         <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
       </div>
@@ -505,6 +506,16 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
   <div class="rail">
     <div id="kpi-strip" class="kpi-strip"></div>
+
+    <!-- Coordinated Security Disclosures Strip -->
+    <div style="padding:10px 20px;border-bottom:1px solid #cbd5e1;background:#eff6ff;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="mono" style="padding:2px 7px;border-radius:2px;background:#2563eb;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.05em;">SECURITY ADVISORIES</span>
+        <span style="color:#0f172a;font-weight:600;">3 Coordinated Vulnerability Disclosures Filed (Dec 2026):</span>
+        <span class="mono" style="font-size:11px;color:#1e3a8a;">DS-ADV-2026-001 (CWE-209 Key Leak · GHSA) · DS-ADV-2026-002 (CWE-346 Origin Bypass · CVD Embargo) · DS-ADV-2026-003 (CWE-350 DNS Rebinding · GHSA)</span>
+      </div>
+      <a href="/advisories/" class="mono" style="font-size:11px;font-weight:700;color:#1d4ed8;white-space:nowrap;">OPEN ADVISORY DOSSIERS &rarr;</a>
+    </div>
 
     <div class="control-rail">
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
