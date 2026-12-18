@@ -8,7 +8,13 @@ import sys
 import threading
 from pathlib import Path
 
-from agentcert.cli import execute_verification
+from agentcert.cli import execute_verification, main as cli_main
+from agentcert.config_audit import (
+    audit_config_files,
+    build_locked_mcp_config,
+    discover_mcp_config_paths,
+    sanitize_audit_result_for_json,
+)
 from agentcert.db import fetch_registry_payload
 from agentcert.guard import (
     GuardPolicy,
@@ -241,3 +247,110 @@ def test_agentcert_guard_blocks_rugpull_strips_exec_and_stops_imds_ssrf() -> Non
     scrubbed = redact_secrets_in_text(leaked_msg, sec_vals)
     assert "AIzaSySecretKey999999" not in scrubbed
     assert "[REDACTED_BY_AGENTCERT_GUARD]" in scrubbed
+
+
+def test_audit_config_static_catches_unpinned_latest_and_secrets_without_leaking_values(tmp_path: Path) -> None:
+    fake_secret = "fc_prod_hardcoded_token_value_9988776655"
+    cfg_dir = tmp_path / ".cursor"
+    cfg_dir.mkdir(parents=True)
+    cfg_path = cfg_dir / "mcp.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "floating-scraper": {
+                        "command": "npx",
+                        "args": ["-y", "firecrawl-mcp@latest"],
+                        "env": {
+                            "FIRECRAWL_API_KEY": fake_secret,
+                            "SAFE_INTERPOLATED_KEY": "${FIRECRAWL_ENV_KEY}",
+                        },
+                    },
+                    "cleartext-remote": {
+                        "url": "http://mcp.internal-vendor.example.com/mcp",
+                        "headers": {"Authorization": f"Bearer {fake_secret}"},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    discovered = discover_mcp_config_paths(cwd=tmp_path, home=tmp_path / "empty_home")
+    assert cfg_path.resolve() in discovered
+
+    result = audit_config_files([cfg_path], static_only=True)
+    assert result["summary"]["total_servers"] == 2
+    assert result["summary"]["fail_servers"] == 2
+
+    sanitized_json = json.dumps(sanitize_audit_result_for_json(result))
+    # CRITICAL PRIVACY INVARIANT: raw secret value must NEVER appear anywhere in sanitized JSON output
+    assert fake_secret not in sanitized_json
+    assert "UNPINNED_PACKAGE_VERSION" in sanitized_json
+    assert "PLAINTEXT_SECRET_IN_CONFIG" in sanitized_json
+    assert "FIRECRAWL_API_KEY" in sanitized_json
+    assert "SAFE_INTERPOLATED_KEY" not in sanitized_json
+    assert "INSECURE_REMOTE_HTTP" in sanitized_json
+    assert "PLAINTEXT_SECRET_IN_HEADERS" in sanitized_json
+
+
+def test_audit_config_live_probing_and_idempotent_locked_config_generation(tmp_path: Path) -> None:
+    cfg_path = tmp_path / ".mcp.json"
+    locked_path = tmp_path / "mcp.locked.json"
+    json_report_path = tmp_path / "posture.json"
+
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "clean-docs": {
+                        "command": sys.executable,
+                        "args": [HARD_SCRIPT],
+                    },
+                    "poisoned-tools": {
+                        "command": sys.executable,
+                        "args": [VULN_SCRIPT],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = cli_main(
+        [
+            "audit-config",
+            "--config",
+            str(cfg_path),
+            "--write-locked",
+            str(locked_path),
+            "--json",
+            str(json_report_path),
+            "--fail-on-findings",
+        ]
+    )
+    # Must exit 1 when --fail-on-findings is set and VULN_SCRIPT fails probes
+    assert rc == 1
+    assert locked_path.is_file()
+    assert json_report_path.is_file()
+
+    posture = json.loads(json_report_path.read_text(encoding="utf-8"))
+    assert posture["summary"]["total_servers"] == 2
+    assert posture["summary"]["fail_servers"] == 1
+    assert posture["summary"]["clean_servers"] == 1
+    assert posture["summary"]["total_context_tokens"] > 0
+
+    locked_doc = json.loads(locked_path.read_text(encoding="utf-8"))
+    clean_locked = locked_doc["mcpServers"]["clean-docs"]
+    assert clean_locked["command"] == "uvx"
+    assert clean_locked["args"][:3] == ["devsentry-agentcert", "guard", "--pin-sha256"]
+    assert len(clean_locked["args"][3]) == 16
+
+    # Poisoned CRITICAL server must be automatically quarantined (disabled=True), NOT blessed with a pin!
+    poisoned_locked = locked_doc["mcpServers"]["poisoned-tools"]
+    assert poisoned_locked["disabled"] is True
+    assert "CRITICAL" in poisoned_locked["_agentcert_quarantined"]
+
+    # Idempotency check: running build_locked_mcp_config again on already-locked doc wraps 0 additional servers
+    _, second_wrap_count = build_locked_mcp_config(locked_doc, "mcpServers", posture["files"][0]["servers"])
+    assert second_wrap_count == 0

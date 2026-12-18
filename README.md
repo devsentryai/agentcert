@@ -28,7 +28,20 @@ Static SOC 2 PDFs and regex linters miss how real MCP servers fail in production
 
 Install once via `pip install devsentry-agentcert` (exposes the `agentcert` CLI), or run zero-install via `uvx devsentry-agentcert`:
 
-### 1. Crash-Test Any Local or HTTP MCP Server (`verify`)
+### 1. Auto-Audit & Lock Your Laptop's Existing Cursor / Claude `mcp.json` (`audit-config`)
+```bash
+# Auto-discovers ~/.cursor/mcp.json, ~/.claude.json, Claude Desktop, VS Code & workspace .mcp.json
+# Quantifies total per-turn prompt token tax, hardcoded secrets, unpinned @latest packages & SSRF exposure
+uvx devsentry-agentcert audit-config
+
+# Instant (<50ms) offline static lint without booting MCP subprocesses
+uvx devsentry-agentcert audit-config --static-only
+
+# Generate a drop-in SHA-256-pinned & SSRF-shielded config copy
+uvx devsentry-agentcert audit-config --config ~/.cursor/mcp.json --strip-exec --write-locked mcp.locked.json
+```
+
+### 2. Crash-Test Any Individual Local or HTTP MCP Server (`verify`)
 ```bash
 # Audit a local stdio MCP package and emit a signed Ed25519 receipt + HTML report
 uvx devsentry-agentcert verify \
@@ -38,10 +51,10 @@ uvx devsentry-agentcert verify \
   --html report.html
 
 # Audit a Streamable-HTTP MCP endpoint (Auth, Origin 403, NeighborJack DNS-Rebinding)
-uvx devsentry-agentcert verify --url http://127.0.0.1:8931/mcp --domain internal-mcp.company.com
+uvx devsentry-agentcert verify --url http://127.0.0.1:8080/mcp --domain internal-mcp.company.com
 ```
 
-### 2. Active Runtime Lockfile & SSRF Firewall (`agentcert guard`)
+### 3. Active Runtime Lockfile & SSRF Firewall (`agentcert guard`)
 Drop `agentcert guard` (after `pip install devsentry-agentcert`, or via `uvx devsentry-agentcert guard`) directly into Cursor, Claude Code, or Windsurf (`mcp.json`) to **pin the verified `tools/list` SHA-256 hash, strip dangerous exec/SQL tools, block `169.254.169.254`/RFC1918 SSRF, and redact leaked `*_API_KEY` env secrets**:
 
 ```json
@@ -62,25 +75,25 @@ Drop `agentcert guard` (after `pip install devsentry-agentcert`, or via `uvx dev
 }
 ```
 
-### 3. Verify a Vendor Receipt & Check Live Schema Drift (`inspect`)
+### 4. Verify a Vendor Receipt & Check Live Schema Drift (`inspect`)
 ```bash
 uvx devsentry-agentcert inspect .well-known/agentcert.json --live-cmd "npx -y @upstash/context7-mcp@latest"
 ```
 
-### 4. Launch the Live Local SQLite Trust Registry UI (`serve`)
+### 5. Launch the Live Local SQLite Trust Registry UI (`serve`)
 ```bash
 uvx devsentry-agentcert serve --port 8787
 ```
 
 ---
 
-## December 2026: 30-MCP Benchmark Highlights
+## December 2026: 30-MCP Benchmark & Security Advisories
 
-We crash-tested **30 popular open-source & commercial vendor MCP servers** 100% locally (`34` longitudinal runs recorded in SQLite):
+We crash-tested **30 popular open-source & commercial vendor MCP servers** 100% locally (`34` longitudinal runs recorded in SQLite — live console at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)** and coordinated disclosure dossiers at **[devsentry.ai/advisories](https://devsentry.ai/advisories/)**):
 
 | Verdict | Count | Notable Real-World Findings |
 | :--- | :---: | :--- |
-| **Hard Fail (`CRITICAL` / `HIGH`)** | `3` | • **`@modelcontextprotocol/server-google-maps@0.6.2`**: Leaks raw `GOOGLE_MAPS_API_KEY` into MCP tool output & LLM traces on network/TLS failure (`CWE-209`).<br>• **`@playwright/mcp` (`--port` HTTP mode)**: Exposes `25` tools (`browser_run_code_unsafe`) unauthenticated + returns `HTTP 200` on spoofed `Origin: https://evil-attacker.invalid`.<br>• **`@modelcontextprotocol/server-everything` (`streamableHttp`)**: Unauthenticated exposure + accepts `Host: rebind.attacker.invalid` (NeighborJack DNS rebinding). |
+| **Hard Fail (`CRITICAL` / `HIGH`)** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — EOL npm)**: Leaks raw `GOOGLE_MAPS_API_KEY` into MCP tool output & LLM traces on network/TLS failure (`CWE-209`).<br>• **`DS-ADV-2026-002` (`[Embargoed — Microsoft MSRC Triage]`)**: Tier-1 Browser Automation MCP in HTTP mode exposes `25` tools unauthenticated + returns `HTTP 200` on untrusted `Origin` headers (`CWE-346`).<br>• **`DS-ADV-2026-003` (`[Embargoed — GitHub GHSA Triage]`)**: Official Reference Streamable-HTTP MCP accepts arbitrary `Host` headers, enabling NeighborJack DNS-rebinding (`CWE-350`). |
 | **Pass with Advisories (`MEDIUM`)** | `10` | • **`firecrawl-mcp`** (`39` tools, `~45,218` prompt tokens, `6` unconstrained URL SSRF params).<br>• **`@supabase/mcp-server-supabase`** (`execute_sql`, `run_notebook` high-agency surfaces).<br>• **`@e2b/mcp-server`**, **`tavily-mcp`**, **`@browserbasehq/mcp-server-browserbase`**, **`@apify/actors-mcp-server`**. |
 | **Clean Tier-1 Pass (`0` Findings)** | `17` | • **`@upstash/context7-mcp` (`--transport http`)**: Gold-standard fail-closed `HTTP 401` (`WWW-Authenticate: Bearer`) by default.<br>• **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`server-perplexity-ask`**, **`@modelcontextprotocol/server-github`**, **`server-gitlab`**, **`server-slack`**, **`server-filesystem`**, **`server-memory`**, **`mcp-server-git`**. |
 

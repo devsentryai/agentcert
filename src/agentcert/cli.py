@@ -12,6 +12,13 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from agentcert.config_audit import (
+    audit_config_files,
+    build_locked_mcp_config,
+    discover_mcp_config_paths,
+    print_config_audit_report,
+    sanitize_audit_result_for_json,
+)
 from agentcert.db import DEFAULT_DB_PATH, record_scan_to_db
 from agentcert.guard import GuardPolicy, run_stdio_guard_proxy
 from agentcert.models import AgentCertReceipt, ProbeResult
@@ -218,6 +225,58 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_audit_config(args: argparse.Namespace) -> int:
+    """Auto-discovers or audits specified IDE/agent `mcp.json` configs locally with zero cloud egress."""
+    if args.config:
+        paths = [Path(p).expanduser().resolve() for p in args.config]
+        missing = [str(p) for p in paths if not p.is_file()]
+        if missing:
+            print(f"❌ Config file(s) not found: {', '.join(missing)}", file=sys.stderr)
+            return 2
+    else:
+        paths = discover_mcp_config_paths()
+
+    if not paths:
+        print(
+            "ℹ️  No active MCP config files discovered in workspace (.mcp.json, .cursor/mcp.json, .vscode/mcp.json) "
+            "or user home (~/.cursor/mcp.json, ~/.claude.json, Claude Desktop). Pass --config <path> to audit a specific file."
+        )
+        return 0
+
+    if args.write_locked and len(paths) > 1:
+        print(
+            "❌ --write-locked requires targeting a single config file via --config <path> so multiple IDE configs are not merged.",
+            file=sys.stderr,
+        )
+        return 2
+
+    result = audit_config_files(paths, static_only=args.static_only, timeout_s=args.timeout)
+
+    locked_out: Optional[str] = None
+    if args.write_locked and result["files"]:
+        f0 = result["files"][0]
+        locked_doc, _ = build_locked_mcp_config(
+            raw_doc=f0["raw_doc"],
+            container_key=f0["container_key"],
+            server_reports=f0["servers"],
+            strip_exec=args.strip_exec,
+        )
+        dest = Path(args.write_locked).expanduser().resolve()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(locked_doc, indent=2) + "\n", encoding="utf-8")
+        locked_out = str(dest)
+
+    if args.json:
+        json_dest = Path(args.json).expanduser().resolve()
+        json_dest.parent.mkdir(parents=True, exist_ok=True)
+        json_dest.write_text(json.dumps(sanitize_audit_result_for_json(result), indent=2) + "\n", encoding="utf-8")
+
+    print_config_audit_report(result, locked_out_path=locked_out)
+    if args.fail_on_findings and result["summary"]["fail_servers"] > 0:
+        return 1
+    return 0
+
+
 def cmd_demo(_args: argparse.Namespace) -> int:
     """Runs a 5-second end-to-end exploit vs. hardened certification & rug-pull detection demo."""
     py = sys.executable
@@ -296,6 +355,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ins.add_argument("--live-cmd", help="Live stdio MCP command to cross-check manifest hash")
     p_ins.add_argument("--token", help="Bearer token for authenticated live endpoint")
     p_ins.set_defaults(func=cmd_inspect)
+
+    p_aud = sub.add_parser(
+        "audit-config",
+        help="Auto-discover & audit local Cursor/Claude/VS Code mcp.json configs (token tax, secrets, SSRF) and generate a locked config.",
+    )
+    p_aud.add_argument("--config", action="append", help="Path to an mcp.json file (repeatable; omit to auto-discover laptop/workspace configs)")
+    p_aud.add_argument("--static-only", action="store_true", help="Run instant (<50ms) static secret & @latest supply-chain checks without booting servers")
+    p_aud.add_argument("--timeout", type=float, default=15.0, help="Per-server boot/probe timeout in seconds (default: 15.0)")
+    p_aud.add_argument("--write-locked", help="Write a non-destructive SHA-256-pinned & SSRF-shielded mcp.locked.json copy to this path")
+    p_aud.add_argument("--strip-exec", action="store_true", help="Add --strip-exec to generated guard wrappers for servers exposing dynamic code/SQL exec")
+    p_aud.add_argument("--json", help="Write sanitized posture report JSON (never exports raw config env secrets)")
+    p_aud.add_argument("--fail-on-findings", action="store_true", help="Exit with code 1 if any server has CRITICAL or HIGH findings")
+    p_aud.set_defaults(func=cmd_audit_config)
 
     p_demo = sub.add_parser("demo", help="Run 5-second live vulnerable vs. hardened + rug-pull demo.")
     p_demo.set_defaults(func=cmd_demo)

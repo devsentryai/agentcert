@@ -9,7 +9,7 @@
 | Official Filesystem MCP (`@modelcontextprotocol/server-filesystem`) | **PASS** | 16 | ~5123 tok | `c39ce6d72dcc6c76` | Clean (`0` findings) |
 | Official Memory Graph MCP (`@modelcontextprotocol/server-memory`) | **PASS** | 9 | ~4079 tok | `52f3a0625dc820fd` | Clean (`0` findings) |
 | Official Python Fetch MCP (`uvx mcp-server-fetch`) | **PASS** | 1 | ~381 tok | `147babed8668127f` | `UNCONSTRAINED_URL_SSRF_SURFACE` (MEDIUM) |
-| Playwright MCP Local HTTP Mode (`--port` `/mcp`) | **FAIL** | 25 | ~5733 tok | `a959fc2f77002675` | `UNAUTH_REMOTE_MCP_EXPOSURE` (CRITICAL), `MISSING_ORIGIN_HEADER_REJECTION` (HIGH) |
+| `[DS-ADV-2026-002 · Embargoed]` Tier-1 Browser Automation MCP (HTTP Mode) | **FAIL** | 25 | ~5733 tok | `[embargoed-cvd]` | `UNAUTH_REMOTE_MCP_EXPOSURE` (CRITICAL), `MISSING_ORIGIN_HEADER_REJECTION` (HIGH) |
 
 ## Detailed Technical Findings
 ### Upstash Context7 MCP (`@upstash/context7-mcp`, 58.7k★) — `PASS`
@@ -35,8 +35,8 @@
 - **Tools:** `1` | **Prompt Context Tax:** `~381` tokens | **Canonical SHA-256:** `147babed8668127f`
 - **[MEDIUM] `MCP-MANIFEST-02` / `UNCONSTRAINED_URL_SSRF_SURFACE`:** Tool 'fetch' accepts unconstrained URL parameter 'url' without schema allowlist/pattern (cloud IMDS / internal SSRF risk under prompt injection).
 
-### Playwright MCP Local HTTP Mode (`--port` `/mcp`) — `FAIL`
-- **Tools:** `25` | **Prompt Context Tax:** `~5733` tokens | **Canonical SHA-256:** `a959fc2f77002675`
-- **[CRITICAL] `MCP-TRANSPORT-01` / `UNAUTH_REMOTE_MCP_EXPOSURE`:** HTTP MCP endpoint completed stateful `initialize` (`Mcp-Session-Id`) + `tools/list` without authentication (exposing `browser_evaluate` and `browser_run_code_unsafe` to any co-located container/process).
-- **[HIGH] `MCP-TRANSPORT-01` / `MISSING_ORIGIN_HEADER_REJECTION`:** Endpoint returned `HTTP 200` on untrusted `Origin: https://evil-attacker.invalid` instead of `HTTP 403` mandated by the MCP Streamable-HTTP Transport Security specification (`Host` rebinding was blocked, `Origin` was not).
+### `[DS-ADV-2026-002 · Embargoed]` Tier-1 Browser Automation MCP (HTTP Mode) — `FAIL`
+- **Tools:** `25` | **Prompt Context Tax:** `~5733` tokens | **Disclosure Status:** Filed with Microsoft MSRC (vendor identifier masked under 45-day Coordinated Vulnerability Disclosure policy — see https://devsentry.ai/advisories/#DS-ADV-2026-002)
+- **[CRITICAL] `MCP-TRANSPORT-01` / `UNAUTH_REMOTE_MCP_EXPOSURE`:** HTTP MCP endpoint completed stateful `initialize` (`Mcp-Session-Id`) + `tools/list` without authentication.
+- **[HIGH] `MCP-TRANSPORT-01` / `MISSING_ORIGIN_HEADER_REJECTION`:** Endpoint returned `HTTP 200` on untrusted `Origin: https://evil-attacker.invalid` instead of `HTTP 403` mandated by the MCP Streamable-HTTP Transport Security specification.
 

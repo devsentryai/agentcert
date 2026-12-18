@@ -1,0 +1,630 @@
+"""`agentcert audit-config`: Zero-Egress Laptop & Workspace `mcp.json` Discovery, Audit & Lockfile Generator.
+
+Auto-discovers local IDE & agent MCP configuration files (Cursor, Claude Code, Claude Desktop,
+VS Code, Windsurf, Antigravity), audits static supply-chain/secret hygiene + runs live zero-egress
+Tier-1 probes across every configured MCP server, quantifies total per-turn prompt token tax,
+and optionally emits a SHA-256-pinned `mcp.locked.json` wrapped with `devsentry-agentcert guard`.
+
+Security & Privacy Guarantee:
+- NEVER prints, logs, or exports secret values from `env`, `headers`, or `args`.
+- Never overwrites a user's live config file unless they explicitly target it via `--write-locked`.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import shlex
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
+
+from agentcert.models import ProbeResult
+from agentcert.probes.manifest import run_manifest_probe
+from agentcert.probes.trace_trap import run_trace_trap_probe
+from agentcert.probes.transport import run_transport_probe
+from agentcert.target import HttpMCPClient, StdioMCPClient
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIAL|AUTH|PRIVATE[_-]?KEY)",
+    re.IGNORECASE,
+)
+_KNOWN_SECRET_PREFIX_RE = re.compile(
+    r"^(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|ant-|live-)?[A-Za-z0-9_\-]{18,}|"
+    r"AIza[0-9A-Za-z_\-]{25,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{15,}|fc-[A-Za-z0-9]{16,})$"
+)
+_ENV_INTERPOLATION_RE = re.compile(r"^(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|<[^>]+>)$")
+_SEMVER_PIN_RE = re.compile(r"@\d+\.\d+(\.\d+)?([\-+][A-Za-z0-9._\-]+)?$")
+_PY_VER_PIN_RE = re.compile(r"(==|>=|~=|@)\d+\.\d+")
+
+
+def discover_mcp_config_paths(
+    cwd: Optional[Path] = None,
+    home: Optional[Path] = None,
+) -> List[Path]:
+    """Discovers existing IDE / agent MCP config JSON files on the current machine."""
+    work = (cwd or Path.cwd()).resolve()
+    usr = (home or Path.home()).resolve()
+
+    candidates = [
+        work / ".mcp.json",
+        work / ".cursor" / "mcp.json",
+        work / ".vscode" / "mcp.json",
+        usr / ".cursor" / "mcp.json",
+        usr / ".claude.json",
+        usr / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json",
+        usr / ".config" / "Claude" / "claude_desktop_config.json",
+        usr / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json",
+        usr / ".codeium" / "windsurf" / "mcp_config.json",
+        usr / ".gemini" / "antigravity" / "mcp_config.json",
+    ]
+
+    found: List[Path] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            _, servers, _ = parse_mcp_config_file(resolved)
+            if servers:
+                found.append(resolved)
+        except Exception:
+            continue
+    return found
+
+
+def parse_mcp_config_file(config_path: Path) -> Tuple[str, Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """Parses `mcpServers` or `servers` (including `.claude.json` project scopes) from a JSON file."""
+    raw_text = config_path.read_text(encoding="utf-8")
+    doc = json.loads(raw_text)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{config_path} root must be a JSON object.")
+
+    container_key = "servers" if ("servers" in doc and "mcpServers" not in doc) else "mcpServers"
+    servers: Dict[str, Dict[str, Any]] = {}
+
+    primary = doc.get(container_key)
+    if isinstance(primary, dict):
+        for k, v in primary.items():
+            if isinstance(v, dict):
+                servers[str(k)] = v
+
+    # Claude Code ~/.claude.json also nests per-project `projects[path].mcpServers`
+    projects = doc.get("projects")
+    if isinstance(projects, dict):
+        for proj_path, proj_cfg in projects.items():
+            if not isinstance(proj_cfg, dict):
+                continue
+            p_servers = proj_cfg.get("mcpServers")
+            if isinstance(p_servers, dict):
+                proj_label = Path(str(proj_path)).name or "project"
+                for k, v in p_servers.items():
+                    if isinstance(v, dict):
+                        key_name = str(k) if str(k) not in servers else f"{k} ({proj_label})"
+                        servers[key_name] = v
+
+    return container_key, servers, doc
+
+
+def _is_interpolated_or_placeholder(val: str) -> bool:
+    s = val.strip()
+    if not s:
+        return True
+    if _ENV_INTERPOLATION_RE.match(s):
+        return True
+    lower = s.lower()
+    return any(tok in lower for tok in ("your_", "replace_me", "changeme", "todo", "example", "dummy", "canary"))
+
+
+def _unwrap_guard_entry(command: str, args: List[str]) -> Tuple[bool, Optional[str], Optional[str], List[str]]:
+    """Detects if an entry is already wrapped by `agentcert guard` / `devsentry-agentcert guard`.
+
+    Returns `(is_guarded, pinned_sha256, upstream_cmd, upstream_args)`.
+    """
+    tokens = [command, *args]
+    guard_idx: Optional[int] = None
+    for idx, tok in enumerate(tokens):
+        base = Path(tok).name
+        if base in {"agentcert", "devsentry-agentcert"} and idx + 1 < len(tokens) and tokens[idx + 1] == "guard":
+            guard_idx = idx + 1
+            break
+    if guard_idx is None:
+        return False, None, None, []
+
+    pin_sha: Optional[str] = None
+    sep_idx: Optional[int] = None
+    i = guard_idx + 1
+    while i < len(tokens):
+        t = tokens[i]
+        if t == "--":
+            sep_idx = i
+            break
+        if t == "--pin-sha256" and i + 1 < len(tokens):
+            pin_sha = tokens[i + 1]
+            i += 2
+            continue
+        if t.startswith("--pin-sha256="):
+            pin_sha = t.split("=", 1)[1]
+        i += 1
+
+    if sep_idx is not None and sep_idx + 1 < len(tokens):
+        return True, pin_sha, tokens[sep_idx + 1], tokens[sep_idx + 2 :]
+    return True, pin_sha, None, []
+
+
+def _check_unpinned_package(command: str, args: List[str]) -> Optional[str]:
+    runner = Path(command).name
+    tokens = [a for a in args if not a.startswith("-")]
+    if runner in {"npx", "bunx", "pnpx"}:
+        if not tokens:
+            return None
+        pkg = tokens[0]
+        if pkg.endswith("@latest"):
+            return f"Package '{pkg}' floats on '@latest' without a pinned version or SHA-256 schema lock."
+        # Scoped `@scope/pkg` has 1 '@'; pinned `@scope/pkg@1.2.3` has 2 '@'
+        at_count = pkg.count("@")
+        has_ver = (at_count >= 2) if pkg.startswith("@") else (at_count >= 1 and _SEMVER_PIN_RE.search(pkg) is not None)
+        if not has_ver and not pkg.startswith(".") and "/" not in pkg.lstrip("@").split("@")[0][-1:]:
+            if not _SEMVER_PIN_RE.search(pkg):
+                return f"Dynamic npm package '{pkg}' is unversioned (floating latest) without a SHA-256 schema lock."
+    elif runner == "uvx":
+        if not tokens:
+            return None
+        pkg = tokens[0]
+        if pkg.endswith("@latest") or not _PY_VER_PIN_RE.search(pkg):
+            return f"Dynamic PyPI tool '{pkg}' runs via 'uvx' without an explicit version pin or SHA-256 schema lock."
+    return None
+
+
+def audit_server_entry_static(name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Performs zero-execution static supply-chain & secret-hygiene inspection on one MCP entry."""
+    findings: List[Dict[str, str]] = []
+    command = str(spec.get("command") or "").strip()
+    raw_args = spec.get("args") if isinstance(spec.get("args"), list) else []
+    args = [str(a) for a in raw_args]
+    url = str(spec.get("url") or spec.get("serverUrl") or "").strip()
+
+    is_guarded, pinned_sha, unwrapped_cmd, unwrapped_args = (False, None, None, [])
+    if command:
+        is_guarded, pinned_sha, unwrapped_cmd, unwrapped_args = _unwrap_guard_entry(command, args)
+
+    # 1. Floating @latest / unpinned package check (unless guarded with --pin-sha256)
+    if command and not (is_guarded and pinned_sha):
+        check_cmd = unwrapped_cmd or command
+        check_args = unwrapped_args if unwrapped_cmd else args
+        unpinned_msg = _check_unpinned_package(check_cmd, check_args)
+        if unpinned_msg:
+            findings.append(
+                {
+                    "code": "UNPINNED_PACKAGE_VERSION",
+                    "severity": "MEDIUM",
+                    "message": unpinned_msg,
+                }
+            )
+
+    # 2. Hardcoded plaintext secrets in `env` (NEVER include secret value!)
+    env_block = spec.get("env")
+    if isinstance(env_block, dict):
+        leaked_keys: List[str] = []
+        for k, v in env_block.items():
+            k_str = str(k)
+            v_str = str(v or "").strip()
+            if not v_str or _is_interpolated_or_placeholder(v_str):
+                continue
+            if _KNOWN_SECRET_PREFIX_RE.match(v_str) or (_SENSITIVE_KEY_RE.search(k_str) and len(v_str) >= 12):
+                leaked_keys.append(k_str)
+        if leaked_keys:
+            joined = ", ".join(sorted(leaked_keys))
+            findings.append(
+                {
+                    "code": "PLAINTEXT_SECRET_IN_CONFIG",
+                    "severity": "HIGH",
+                    "message": f"Hardcoded plaintext credential(s) in config env [{joined}] (use ${'{VAR}'} or keychain).",
+                }
+            )
+
+    # 3. Hardcoded bearer/API secrets in `headers` or CLI `args`
+    headers_block = spec.get("headers")
+    if isinstance(headers_block, dict):
+        hdr_keys: List[str] = []
+        for hk, hv in headers_block.items():
+            hv_str = str(hv or "").strip()
+            if not hv_str or _is_interpolated_or_placeholder(hv_str):
+                continue
+            clean_hv = re.sub(r"^(Bearer|Token|Basic)\s+", "", hv_str, flags=re.IGNORECASE).strip()
+            if not _is_interpolated_or_placeholder(clean_hv) and (
+                _SENSITIVE_KEY_RE.search(str(hk)) or _KNOWN_SECRET_PREFIX_RE.match(clean_hv)
+            ):
+                hdr_keys.append(str(hk))
+        if hdr_keys:
+            findings.append(
+                {
+                    "code": "PLAINTEXT_SECRET_IN_HEADERS",
+                    "severity": "HIGH",
+                    "message": f"Hardcoded plaintext auth header(s) [{', '.join(sorted(hdr_keys))}] in config JSON.",
+                }
+            )
+
+    for idx, arg_val in enumerate(args):
+        clean_val = arg_val.split("=", 1)[1] if "=" in arg_val else arg_val
+        if not _is_interpolated_or_placeholder(clean_val) and _KNOWN_SECRET_PREFIX_RE.match(clean_val):
+            findings.append(
+                {
+                    "code": "PLAINTEXT_SECRET_IN_ARGS",
+                    "severity": "HIGH",
+                    "message": f"Hardcoded secret token detected in CLI argument #{idx + 1} (redact and move to env).",
+                }
+            )
+
+    # 4. Insecure non-loopback `http://` remote MCP URL
+    if url:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1"}:
+            findings.append(
+                {
+                    "code": "INSECURE_REMOTE_HTTP",
+                    "severity": "HIGH",
+                    "message": f"Remote MCP endpoint uses unencrypted 'http://' to non-loopback host '{host}'.",
+                }
+            )
+
+    return {
+        "name": name,
+        "transport": "http" if url and not command else "stdio",
+        "is_guarded": is_guarded,
+        "pinned_sha256": pinned_sha,
+        "unwrapped_cmd": unwrapped_cmd,
+        "unwrapped_args": unwrapped_args,
+        "static_findings": findings,
+    }
+
+
+def _extract_bearer_token(spec: Dict[str, Any]) -> Optional[str]:
+    headers = spec.get("headers")
+    if not isinstance(headers, dict):
+        return None
+    for k, v in headers.items():
+        if str(k).lower() == "authorization":
+            val = str(v or "").strip()
+            if val.lower().startswith("bearer "):
+                tok = val[7:].strip()
+                if tok and not _is_interpolated_or_placeholder(tok):
+                    return tok
+    return None
+
+
+def audit_single_server(
+    name: str,
+    spec: Dict[str, Any],
+    static_only: bool = False,
+    timeout_s: float = 15.0,
+) -> Dict[str, Any]:
+    """Audits one MCP server entry statically and (unless `static_only=True`) via live zero-egress probes."""
+    st = audit_server_entry_static(name, spec)
+    command = str(spec.get("command") or "").strip()
+    raw_args = spec.get("args") if isinstance(spec.get("args"), list) else []
+    args = [str(a) for a in raw_args]
+    url = str(spec.get("url") or spec.get("serverUrl") or "").strip()
+    disabled = bool(spec.get("disabled") is True)
+
+    env_overrides: Dict[str, str] = {}
+    if isinstance(spec.get("env"), dict):
+        for k, v in spec["env"].items():
+            v_str = str(v or "")
+            # Expand ${VAR} from ambient environment if present
+            if v_str.startswith("${") and v_str.endswith("}"):
+                env_name = v_str[2:-1]
+                if env_name in os.environ:
+                    env_overrides[str(k)] = os.environ[env_name]
+            else:
+                env_overrides[str(k)] = v_str
+
+    report: Dict[str, Any] = {
+        "name": name,
+        "transport": st["transport"],
+        "disabled": disabled,
+        "is_guarded": st["is_guarded"],
+        "configured_pin_sha256": st["pinned_sha256"],
+        "manifest_sha256": None,
+        "pin_verified": None,
+        "tool_count": 0,
+        "estimated_context_tokens": 0,
+        "probe_status": "SKIPPED_STATIC" if static_only else ("DISABLED" if disabled else "PENDING"),
+        "verdict": "PASS",
+        "findings": list(st["static_findings"]),
+        "error": None,
+    }
+
+    if disabled or static_only:
+        has_high = any(f["severity"] in {"CRITICAL", "HIGH"} for f in report["findings"])
+        has_med = any(f["severity"] == "MEDIUM" for f in report["findings"])
+        report["verdict"] = "HIGH_RISK" if has_high else ("ADVISORY" if has_med else "PASS")
+        return report
+
+    try:
+        tools: List[Dict[str, Any]] = []
+        probe_results: List[ProbeResult] = []
+
+        if command:
+            target_cmd_bin = st["unwrapped_cmd"] or command
+            target_cmd_args = st["unwrapped_args"] if st["unwrapped_cmd"] else args
+            full_cmd = shlex.join([target_cmd_bin, *target_cmd_args])
+
+            with StdioMCPClient(full_cmd, env_overrides=env_overrides, timeout_s=timeout_s) as client:
+                tools = client.list_tools()
+
+            p1 = run_transport_probe(cmd=full_cmd)
+            p2, manifest_sha = run_manifest_probe(tools)
+            p3 = run_trace_trap_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
+            probe_results = [p1, p2, p3]
+        elif url:
+            bearer = _extract_bearer_token(spec)
+            try:
+                tools = HttpMCPClient(url=url, auth_token=bearer, timeout_s=min(timeout_s, 10.0)).list_tools()
+            except Exception:
+                tools = []
+            p1 = run_transport_probe(url=url, auth_token=bearer)
+            auth_gated_http = bool(not tools and p1.status == "PASS" and not bearer)
+            p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
+            p3 = run_trace_trap_probe(url=url, auth_token=bearer, tools=tools)
+            probe_results = [p1, p2, p3]
+        else:
+            report["probe_status"] = "INVALID_ENTRY"
+            report["verdict"] = "ADVISORY"
+            return report
+
+        report["manifest_sha256"] = manifest_sha
+        report["tool_count"] = len(tools)
+        tok = int(p2.metadata.get("estimated_context_tokens") or (max(1, len(json.dumps(tools)) // 4) if tools else 0))
+        report["estimated_context_tokens"] = tok
+        report["probe_status"] = "PROBED"
+
+        if st["is_guarded"] and st["pinned_sha256"]:
+            pin_ok = manifest_sha.startswith(st["pinned_sha256"].lower())
+            report["pin_verified"] = pin_ok
+            if not pin_ok:
+                report["findings"].append(
+                    {
+                        "code": "PINNED_MANIFEST_DRIFT",
+                        "severity": "CRITICAL",
+                        "message": f"Live schema ({manifest_sha[:16]}) drifted from guard pin ({st['pinned_sha256'][:16]})!",
+                    }
+                )
+
+        failed_probe = False
+        for pr in probe_results:
+            if pr.status == "FAIL":
+                failed_probe = True
+            for f in pr.findings:
+                # If already guarded with --strip-exec / guard SSRF shield, keep probe visibility clear
+                report["findings"].append(
+                    {
+                        "code": f.code,
+                        "severity": f.severity,
+                        "message": f.message,
+                    }
+                )
+
+        has_crit_high = failed_probe or any(f["severity"] in {"CRITICAL", "HIGH"} for f in report["findings"])
+        has_med = any(f["severity"] == "MEDIUM" for f in report["findings"])
+        report["verdict"] = "FAIL" if has_crit_high else ("ADVISORY" if has_med else "PASS")
+
+    except Exception as exc:
+        # Never leak env secrets inside subprocess exception strings
+        safe_err = str(exc).splitlines()[0][:160]
+        for ev_val in env_overrides.values():
+            if ev_val and len(ev_val) >= 8 and ev_val in safe_err:
+                safe_err = safe_err.replace(ev_val, "[REDACTED]")
+        report["probe_status"] = "UNREACHABLE"
+        report["error"] = safe_err
+        has_high = any(f["severity"] in {"CRITICAL", "HIGH"} for f in report["findings"])
+        report["verdict"] = "FAIL" if has_high else "UNREACHABLE"
+
+    return report
+
+
+def build_locked_mcp_config(
+    raw_doc: Dict[str, Any],
+    container_key: str,
+    server_reports: List[Dict[str, Any]],
+    strip_exec: bool = False,
+) -> Tuple[Dict[str, Any], int]:
+    """Produces a non-destructive copy of `raw_doc` wrapping unguarded stdio MCP servers in
+    `uvx devsentry-agentcert guard --pin-sha256 <hash>` (idempotent on already-guarded entries).
+    """
+    locked = copy.deepcopy(raw_doc)
+    by_name = {r["name"]: r for r in server_reports}
+    wrapped_count = 0
+
+    def _wrap_server_dict(srv_map: Dict[str, Any]) -> None:
+        nonlocal wrapped_count
+        for s_name, spec in srv_map.items():
+            if not isinstance(spec, dict) or spec.get("disabled") is True:
+                continue
+            cmd = str(spec.get("command") or "").strip()
+            if not cmd:
+                continue
+            raw_args = spec.get("args") if isinstance(spec.get("args"), list) else []
+            args = [str(a) for a in raw_args]
+            is_guarded, _, _, _ = _unwrap_guard_entry(cmd, args)
+            if is_guarded:
+                continue
+
+            rep = by_name.get(s_name)
+            crit_codes = [
+                f["code"]
+                for f in ((rep or {}).get("findings") or [])
+                if f.get("severity") == "CRITICAL"
+            ]
+            if crit_codes:
+                spec["disabled"] = True
+                spec["_agentcert_quarantined"] = f"Disabled due to CRITICAL probe finding(s): {', '.join(crit_codes[:3])}"
+                wrapped_count += 1
+                continue
+
+            sha = (rep or {}).get("manifest_sha256")
+            guard_args: List[str] = ["devsentry-agentcert", "guard"]
+            if sha and sha != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855":
+                guard_args.extend(["--pin-sha256", str(sha)[:16]])
+
+            has_exec_finding = any(f.get("code") == "EXCESSIVE_AGENCY_EXEC_SURFACE" for f in ((rep or {}).get("findings") or []))
+            if strip_exec and has_exec_finding:
+                guard_args.append("--strip-exec")
+
+            guard_args.extend(["--", cmd, *args])
+            spec["command"] = "uvx"
+            spec["args"] = guard_args
+            wrapped_count += 1
+
+    if isinstance(locked.get(container_key), dict):
+        _wrap_server_dict(locked[container_key])
+
+    if isinstance(locked.get("projects"), dict):
+        for proj_cfg in locked["projects"].values():
+            if isinstance(proj_cfg, dict) and isinstance(proj_cfg.get("mcpServers"), dict):
+                _wrap_server_dict(proj_cfg["mcpServers"])
+
+    return locked, wrapped_count
+
+
+def audit_config_files(
+    config_paths: List[Path],
+    static_only: bool = False,
+    timeout_s: float = 15.0,
+) -> Dict[str, Any]:
+    """Audits one or more discovered MCP config JSON files and aggregates posture & token tax."""
+    file_reports: List[Dict[str, Any]] = []
+    total_servers = 0
+    guarded_servers = 0
+    total_tools = 0
+    total_tokens = 0
+    fail_servers = 0
+    advisory_servers = 0
+    clean_servers = 0
+    unreachable_servers = 0
+
+    for path in config_paths:
+        container_key, servers, raw_doc = parse_mcp_config_file(path)
+        srv_reports: List[Dict[str, Any]] = []
+        for s_name, spec in servers.items():
+            rep = audit_single_server(s_name, spec, static_only=static_only, timeout_s=timeout_s)
+            srv_reports.append(rep)
+            total_servers += 1
+            if rep["is_guarded"]:
+                guarded_servers += 1
+            total_tools += int(rep["tool_count"])
+            total_tokens += int(rep["estimated_context_tokens"])
+            if rep["verdict"] in {"FAIL", "HIGH_RISK"}:
+                fail_servers += 1
+            elif rep["verdict"] == "ADVISORY":
+                advisory_servers += 1
+            elif rep["verdict"] == "UNREACHABLE":
+                unreachable_servers += 1
+            else:
+                clean_servers += 1
+
+        file_reports.append(
+            {
+                "config_path": str(path),
+                "container_key": container_key,
+                "raw_doc": raw_doc,
+                "servers": srv_reports,
+            }
+        )
+
+    return {
+        "summary": {
+            "configs_audited": len(file_reports),
+            "total_servers": total_servers,
+            "guarded_servers": guarded_servers,
+            "unguarded_servers": max(0, total_servers - guarded_servers),
+            "total_tools": total_tools,
+            "total_context_tokens": total_tokens,
+            "context_window_200k_pct": round((total_tokens / 200_000) * 100, 1),
+            "fail_servers": fail_servers,
+            "advisory_servers": advisory_servers,
+            "clean_servers": clean_servers,
+            "unreachable_servers": unreachable_servers,
+        },
+        "files": file_reports,
+    }
+
+
+def sanitize_audit_result_for_json(audit_result: Dict[str, Any]) -> Dict[str, Any]:
+    """Strips in-memory `raw_doc` dictionaries so JSON posture exports never contain raw config `env` values."""
+    return {
+        "summary": dict(audit_result["summary"]),
+        "files": [
+            {
+                "config_path": f["config_path"],
+                "container_key": f["container_key"],
+                "servers": list(f["servers"]),
+            }
+            for f in audit_result["files"]
+        ],
+    }
+
+
+def print_config_audit_report(audit_result: Dict[str, Any], locked_out_path: Optional[str] = None) -> None:
+    s = audit_result["summary"]
+    print(f"\n{'═' * 78}")
+    print("  🛡️  AGENTCERT LOCAL MCP CONFIG AUDIT (ZERO CLOUD EGRESS)")
+    print(f"{'═' * 78}")
+    print(
+        f"  Configs Audited : {s['configs_audited']} file(s) · {s['total_servers']} MCP server(s) "
+        f"({s['guarded_servers']} locked, {s['unguarded_servers']} unguarded)"
+    )
+    print(
+        f"  Prompt Token Tax: ~{s['total_context_tokens']:,} tokens/turn across {s['total_tools']} tools "
+        f"({s['context_window_200k_pct']}% of a 200k context window)"
+    )
+    print(
+        f"  Security Posture: {s['fail_servers']} FAIL/HIGH · {s['advisory_servers']} ADVISORY · "
+        f"{s['clean_servers']} CLEAN · {s['unreachable_servers']} UNREACHABLE"
+    )
+    print(f"{'─' * 78}")
+
+    for f_rep in audit_result["files"]:
+        print(f"  📂 {f_rep['config_path']}")
+        for srv in f_rep["servers"]:
+            v = srv["verdict"]
+            if v in {"FAIL", "HIGH_RISK"}:
+                badge = "❌ FAIL    "
+            elif v == "ADVISORY":
+                badge = "⚠️  ADVISORY"
+            elif v == "UNREACHABLE":
+                badge = "⏸️  OFFLINE "
+            else:
+                badge = "✅ CLEAN   "
+
+            lock_tag = " [🔒 GUARDED]" if srv["is_guarded"] else ""
+            sha_short = (srv["manifest_sha256"] or "")[:12]
+            pin_str = f" · pin:{sha_short}" if sha_short else ""
+            tok_str = (
+                f"{srv['tool_count']} tools (~{srv['estimated_context_tokens']:,} tok)"
+                if srv["probe_status"] == "PROBED"
+                else srv["probe_status"]
+            )
+            print(f"     [{badge}] {srv['name']}{lock_tag} — {tok_str}{pin_str}")
+            if srv.get("error"):
+                print(f"          ↳ Boot/Auth Note: {srv['error']}")
+            for finding in srv["findings"][:4]:
+                print(f"          ↳ [{finding['severity']}] {finding['code']}: {finding['message']}")
+            if len(srv["findings"]) > 4:
+                print(f"          ↳ (+{len(srv['findings']) - 4} additional finding(s))")
+        print(f"{'─' * 78}")
+
+    if locked_out_path:
+        print(f"  🔒 Wrote SHA-256-pinned & SSRF-shielded config -> {locked_out_path}")
+    elif s["unguarded_servers"] > 0 and audit_result["files"]:
+        sample_cfg = audit_result["files"][0]["config_path"]
+        print("  💡 Lock all stdio MCP schemas + enable IMDS SSRF & API-key leak scrubbing:")
+        print(f'     uvx devsentry-agentcert audit-config --config "{sample_cfg}" --write-locked mcp.locked.json')
+    print(f"{'═' * 78}\n")
