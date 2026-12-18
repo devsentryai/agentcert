@@ -97,6 +97,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     .nav-right { display: flex; align-items: center; gap: 24px; font-size: 14px; font-weight: 500; color: #475569; }
     .nav-right a:hover { color: #0f172a; }
     .nav-right a.active { color: #2563eb; font-weight: 600; }
+    .mobile-cta { display: none; }
+    .mobile-back-list { display: none; }
     .btn-blue {
       display: inline-flex;
       align-items: center;
@@ -110,6 +112,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       border: 1px solid #2563eb;
       cursor: pointer;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+      white-space: nowrap;
     }
     .btn-blue:hover { background: #1d4ed8; border-color: #1d4ed8; }
 
@@ -126,7 +129,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     /* 5-Cell Telemetry Strip */
     .kpi-strip {
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       border-bottom: 1px solid #cbd5e1;
       background: #f8fafc;
     }
@@ -187,17 +190,20 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     /* Master-Detail Split Console */
     .console-split {
       display: grid;
-      grid-template-columns: 5fr 7fr;
+      grid-template-columns: minmax(360px, 40%) minmax(0, 1fr);
       align-items: stretch;
     }
     .ledger-list {
       border-right: 1px solid #cbd5e1;
       max-height: calc(100vh - 175px);
       overflow-y: auto;
+      overflow-x: hidden;
       background: #ffffff;
+      min-width: 0;
     }
     .pkg-row {
       width: 100%;
+      max-width: 100%;
       text-align: left;
       background: #ffffff;
       border: none;
@@ -207,6 +213,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       cursor: pointer;
       display: block;
       font-family: inherit;
+      overflow: hidden;
       transition: background 0.1s ease;
     }
     .pkg-row:hover { background: #f8fafc; }
@@ -214,12 +221,23 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       background: #eff6ff;
       border-left-color: #2563eb;
     }
-    .row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-    .row-title { font-size: 13px; font-weight: 600; color: #0f172a; line-height: 1.35; }
+    .row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+    .row-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: #0f172a;
+      line-height: 1.38;
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
     .row-cmd {
+      display: block;
+      max-width: 100%;
       font-size: 11px;
       color: #64748b;
-      margin-top: 3px;
+      margin-top: 4px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -231,7 +249,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 10px;
+      flex-wrap: wrap;
     }
     .pkg-row.selected .row-foot { border-top-color: #dbeafe; }
 
@@ -284,13 +303,17 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       display: flex;
       flex-direction: column;
       gap: 20px;
+      min-width: 0;
+      overflow-x: hidden;
+      scroll-margin-top: 102px;
     }
+    .inspector > * { min-width: 0; max-width: 100%; }
     .insp-head {
       padding-bottom: 16px;
       border-bottom: 1px solid #e2e8f0;
     }
     .insp-meta { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; }
-    .insp-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #0f172a; margin-top: 3px; }
+    .insp-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #0f172a; margin-top: 3px; overflow-wrap: break-word; }
     .cmd-strip {
       margin-top: 10px;
       padding: 7px 11px;
@@ -300,8 +323,9 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      min-width: 0;
     }
-    .cmd-strip code { font-size: 11.5px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cmd-strip code { flex: 1; min-width: 0; font-size: 11.5px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .mini-btn {
       padding: 3px 8px;
       font-size: 10px;
@@ -470,14 +494,66 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       font-size: 11.5px;
       color: #64748b;
     }
-    .footer-links { display: flex; gap: 18px; }
+    .footer-links { display: flex; gap: 14px 18px; flex-wrap: wrap; }
     .footer-links a:hover { color: #0f172a; }
 
     @media (max-width: 960px) {
+      html, body { overflow-x: hidden; }
+      .rail { border-left: none; border-right: none; }
+      .topbar-inner {
+        height: auto;
+        padding: 10px 16px 0;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .mobile-cta {
+        display: inline-flex;
+        padding: 7px 12px;
+        font-size: 12.5px;
+        margin-left: auto;
+      }
+      .nav-right {
+        order: 3;
+        width: calc(100% + 32px);
+        margin: 4px -16px 0;
+        padding: 8px 16px;
+        background: #f8fafc;
+        border-top: 1px solid #e2e8f0;
+        gap: 18px;
+        font-size: 13px;
+        overflow-x: auto;
+        white-space: nowrap;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+      .nav-right::-webkit-scrollbar { display: none; }
+      .nav-right .btn-blue { display: none; }
       .kpi-strip { grid-template-columns: repeat(2, 1fr); }
-      .kpi-cell { border-bottom: 1px solid #e2e8f0; }
-      .console-split { grid-template-columns: 1fr; }
-      .ledger-list { border-right: none; border-bottom: 1px solid #cbd5e1; max-height: 440px; }
+      .kpi-cell { border-bottom: 1px solid #e2e8f0; padding: 12px 16px; }
+      .kpi-cell:last-child { grid-column: 1 / -1; border-right: none; }
+      .kpi-val { font-size: 22px; }
+      .control-rail { padding: 10px 14px; }
+      .search-controls { width: 100%; }
+      .search-box { flex: 1; min-width: 0; width: auto; font-size: 16px; padding: 7px 10px; }
+      .console-split { grid-template-columns: minmax(0, 1fr); }
+      .ledger-list { border-right: none; border-bottom: 1px solid #cbd5e1; max-height: 290px; }
+      .inspector { padding: 18px 16px; }
+      .insp-title { font-size: 17.5px; }
+      .guard-bar, .probe-tr, .run-row, details.panel-fold summary { flex-wrap: wrap; gap: 6px 10px; }
+      .mobile-back-list {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        align-self: flex-start;
+        padding: 5px 10px;
+        border-radius: 3px;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        color: #1d4ed8;
+        font-size: 10.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
       .hide-sm { display: none; }
     }
   </style>
@@ -493,12 +569,14 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         </a>
       </div>
 
+      <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue mobile-cta">Contact</a>
+
       <div class="nav-right">
-        <a href="/" class="hide-sm">Overview</a>
-        <a href="/platform/" class="hide-sm">DevSentry Core</a>
+        <a href="/">Overview</a>
+        <a href="/platform/">DevSentry Core</a>
         <a href="/agentcert/" class="active">AgentCert Registry</a>
-        <a href="/advisories/" class="hide-sm">Advisories (3)</a>
-        <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+        <a href="/advisories/">Advisories (3)</a>
+        <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GitHub</a>
         <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
       </div>
     </div>
@@ -517,7 +595,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       <a href="/advisories/" class="mono" style="font-size:11px;font-weight:700;color:#1d4ed8;white-space:nowrap;">OPEN ADVISORY DOSSIERS &rarr;</a>
     </div>
 
-    <div class="control-rail">
+    <div id="control-rail" class="control-rail" style="scroll-margin-top:102px;">
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;padding-right:10px;border-right:1px solid #e2e8f0;">
           __AGENTCERT_LOGO__
@@ -543,6 +621,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       <div class="footer-links">
         <a href="/">OVERVIEW</a>
         <a href="/platform/">DEVSENTRY CORE</a>
+        <a href="/advisories/">ADVISORIES (3)</a>
         <a href="/registry.json">REGISTRY.JSON</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GITHUB</a>
         <a href="mailto:hi@devsentry.ai">HI@DEVSENTRY.AI</a>
@@ -682,7 +761,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
                 <span class="mono mode-tag">${transportTag}</span>
                 ${probeMiniMatrix(t.probes)}
               </div>
-              <span class="mono" style="font-size:11px;color:#475569;">${t.toolCount} tools · ${Number(t.tokenTax).toLocaleString()} tok</span>
+              <span class="mono" style="font-size:11px;color:#475569;white-space:nowrap;">${t.toolCount} tools · ${Number(t.tokenTax).toLocaleString()} tok</span>
             </div>
           </button>
         `;
@@ -759,6 +838,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       `).join("");
 
       document.getElementById("detail-pane").innerHTML = `
+        <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 30} PACKAGES</button>
         <div class="insp-head">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
             <div>
@@ -836,6 +916,10 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       selectedSlug = s;
       if (history.replaceState) history.replaceState(null, "", "#" + s);
       renderListAndDetail();
+      if (window.innerWidth <= 960) {
+        const dp = document.getElementById("detail-pane");
+        if (dp) dp.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     };
     document.getElementById("search-box").addEventListener("input", (e) => {
       searchQuery = e.target.value || "";
@@ -848,6 +932,14 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     }
 
     renderAll();
+    if (hashSlug && window.innerWidth <= 960) {
+      setTimeout(() => {
+        const selRow = document.querySelector(".pkg-row.selected");
+        if (selRow) selRow.scrollIntoView({ block: "nearest" });
+        const dp = document.getElementById("detail-pane");
+        if (dp) dp.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    }
   </script>
 </body>
 </html>
