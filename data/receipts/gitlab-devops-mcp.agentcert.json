@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "gitlab.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "cef4830a1e345ed87325402da6d284c8d031233507cebbdfaad353458257cbd8",
+    "tool_names": [
+      "create_branch",
+      "create_issue",
+      "create_merge_request",
+      "create_or_update_file",
+      "create_repository",
+      "fork_repository",
+      "get_file_contents",
+      "push_files",
+      "search_repositories"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:52.309959+00:00",
+    "expires_at": "2027-01-17T07:44:52.309959+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "3cb183b68990ce41ee6b497971bb5cef89fdb6dcc55f9638fbcd2211fc1637f1"
+  },
+  "signatures": {
+    "payload_sha256": "c8c6e203ceefcb921f44a9393b3a02ce2cb86dcac461a84b5149234a4bbdd213",
+    "ed25519_public_key_hex": "293648147fb340db4a9e1a4f983f23d2d451b76b8a8783b97794f71654e32ab5",
+    "ed25519_signature_b64": "xAmxQkCfwCe1QdLe9OC/rz526jBiKVOLgzuF9viLMe8pY6pR1llyRWPXlDTypePgbx8BFHvBEzCmbEBdp92kDQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

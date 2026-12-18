@@ -1,0 +1,45 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "http-local.context7.upstash.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "tool_names": []
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "c24da2f7455f317fb34298503009fc07bc8ad25246d6eedff1fc9b5d6eb409f1",
+    "issued_at": "2026-12-18T07:12:03.720610+00:00",
+    "expires_at": "2027-01-17T07:12:03.720610+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "bff39c2b67a0aa0b4af8322275dc9a8d5543d9341ee6f599dd94935aa09c1875"
+  },
+  "signatures": {
+    "payload_sha256": "16e47f1acf2a87aa9c481f1a62c768c5952e544d46dd4a95b11b25484c5db70b",
+    "ed25519_public_key_hex": "eacaf0bbc51194db2c2d9d0369de703e6704885defb266134c8aec21fee61613",
+    "ed25519_signature_b64": "x/meGf3gJ/dN14n+bfYbHP/i35e3HjymHi76tg3e7foklXYLmVbNyV5OtuVvTdJjbUVcN9hEneYmkseDdY3TAw==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "sequentialthinking.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "d20bbcb12a025a95938cd6569df48edf4f27d88139474e55e42f96a31338233a",
+    "tool_names": [
+      "sequentialthinking"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "3bf8184575e8c1336ac8cefa878f5447c65585d50b2347767f3f106c80499ac2",
+    "issued_at": "2026-12-18T07:06:31.389687+00:00",
+    "expires_at": "2027-01-17T07:06:31.389687+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "554483d05ba8b8e4de32fbbe5ff66fcd000ebe9c36ff11a698dd036962560f4f"
+  },
+  "signatures": {
+    "payload_sha256": "60fd3c822b03ded6feeeb8d7a20b828426fbcb0ea0d7a8ea02ee4cd1c6e092a1",
+    "ed25519_public_key_hex": "1f3eb8078c0b289c6f74e2a9e182d0d81b1e12fb53a13d44abb4bdfe5673cae9",
+    "ed25519_signature_b64": "h57/dCCkGZNIIH38kd63o0EZHm3Pfab1CKS4SWPelThQmp49B6yTrlrx8LbwHgSe9peTz26i0D11ZBTB4cVuBw==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.circleci.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "04809237553b59899f2a9aa970a709606fc132a035e784385079d6ec847de417",
+    "tool_names": [
+      "config_helper",
+      "download_usage_api_data",
+      "find_flaky_tests",
+      "find_underused_resource_classes",
+      "get_build_failure_logs",
+      "get_job_test_results",
+      "get_latest_pipeline_status",
+      "list_artifacts",
+      "list_component_versions",
+      "list_followed_projects",
+      "rerun_workflow",
+      "run_pipeline",
+      "run_rollback_pipeline"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "c24da2f7455f317fb34298503009fc07bc8ad25246d6eedff1fc9b5d6eb409f1",
+    "issued_at": "2026-12-18T07:11:53.945969+00:00",
+    "expires_at": "2027-01-17T07:11:53.945969+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "8349e66f71f7547de2470ef38e22baace5faff62b3625c61499738930d0c524b"
+  },
+  "signatures": {
+    "payload_sha256": "28e699a53a31f1d1203bdb6e430d9ce073d0e8e57b5f467142f08a833c470b19",
+    "ed25519_public_key_hex": "e3a958e984a71ef49bbf819cf0b8af2e49de7c32f5ce6275c7f375938b80c77b",
+    "ed25519_signature_b64": "E/tNFz5A2tmyn+jzWeoB5n7B2Y5/9cpfUyvd+QwdNCSsLH9diFqrZY861492ggm2nLsdMHh8p9cPXXa3yEAlAg==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "github.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "02ae0de8bfbfa5dce8a2519b2e885cc29e2b04677da398dd9b42e7057621145d",
+    "tool_names": [
+      "add_issue_comment",
+      "create_branch",
+      "create_issue",
+      "create_or_update_file",
+      "create_pull_request",
+      "create_pull_request_review",
+      "create_repository",
+      "fork_repository",
+      "get_file_contents",
+      "get_issue",
+      "get_pull_request",
+      "get_pull_request_comments",
+      "get_pull_request_files",
+      "get_pull_request_reviews",
+      "get_pull_request_status",
+      "list_commits",
+      "list_issues",
+      "list_pull_requests",
+      "merge_pull_request",
+      "push_files",
+      "search_code",
+      "search_issues",
+      "search_repositories",
+      "search_users",
+      "update_issue",
+      "update_pull_request_branch"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:49.036484+00:00",
+    "expires_at": "2027-01-17T07:44:49.036484+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "c7c2a33bca6bdcbe19fc13e25a5d30c3d59f34441c8e6cf72a4e32bb5550d8a4"
+  },
+  "signatures": {
+    "payload_sha256": "e7a71ffecd4ec9ffd62eb88532e766bbaefb5da5f1ef83e545dd99a07571c9f7",
+    "ed25519_public_key_hex": "cdb8d70cc7bdf274445670aec1736465f679c510617a661bd5432675d4d2302e",
+    "ed25519_signature_b64": "vVs+Dm62R3ebhaBDfW0G2Dv1/dKnYubuI7SzBvK6If4zaipe1IfPuFDxYvY2n/VpSO6Ub1ZSTBZFf6fyF5InAQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

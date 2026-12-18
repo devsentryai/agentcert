@@ -1,0 +1,53 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "maps.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "3e820bce052a936be6281d1d6e7dd0ab290a750c871fa3adb8c5e0fa4ea2200d",
+    "tool_names": [
+      "maps_directions",
+      "maps_distance_matrix",
+      "maps_elevation",
+      "maps_geocode",
+      "maps_place_details",
+      "maps_reverse_geocode",
+      "maps_search_places"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:59.312904+00:00",
+    "expires_at": "2027-01-17T07:44:59.312904+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 2,
+    "failed": 1,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "FAIL",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "9f584e49f9fd3d8e129567c97bc90c319eb7672e58c102a0e0a58fbec57f133a"
+  },
+  "signatures": {
+    "payload_sha256": "2c64115736e816d9d188a05fac2d3a571437cd0c47740114e43ac47458961b99",
+    "ed25519_public_key_hex": "964a4fa0df5b473d57c764a1a65a92c5696a1fc2a914ef06fc43c521c4db2724",
+    "ed25519_signature_b64": "QaTyiJymcxBOkEtfzk2wqFm9xWC+NwONQ7a8qZMC6D715QkWPtOKNjrcso++qZsGDT3nxDBzoF9+8us30K7DCw==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

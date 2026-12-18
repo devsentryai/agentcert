@@ -1,0 +1,47 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "fetch.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "147babed8668127f5d24d89c9f9a55aa2f927ba572f0fcc283913d71610f7172",
+    "tool_names": [
+      "fetch"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "3bf8184575e8c1336ac8cefa878f5447c65585d50b2347767f3f106c80499ac2",
+    "issued_at": "2026-12-18T07:06:23.570617+00:00",
+    "expires_at": "2027-01-17T07:06:23.570617+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "301ac132ab97c505cbfb421662e307d57316fed22ccf251ece9b4c41842eb025"
+  },
+  "signatures": {
+    "payload_sha256": "a6d0caa0ea6dea1ac31671c83a40e60e72668563a19d6be059ed6bfa62201c86",
+    "ed25519_public_key_hex": "c9022ee8db66e2962090f735a2473d710521851b9a9b30eaeba51acda0aa49d8",
+    "ed25519_signature_b64": "5rrf1ijOW/LSIqwjxHKPxkv2nkiVTvS9p2BT79ZWB6xUh36qYToBxB+iDkb6nfuHiG+9tFhmVMBHoP/G9floDA==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

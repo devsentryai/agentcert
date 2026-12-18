@@ -1,0 +1,243 @@
+"""Unit and end-to-end tests for AgentCert v0.1 probes, cryptographic receipts, and anti-cheat checks."""
+from __future__ import annotations
+
+import http.server
+import json
+import socketserver
+import sys
+import threading
+from pathlib import Path
+
+from agentcert.cli import execute_verification
+from agentcert.db import fetch_registry_payload
+from agentcert.guard import (
+    GuardPolicy,
+    check_url_ssrf_violation,
+    collect_sensitive_env_values,
+    filter_and_verify_manifest,
+    inspect_tool_call,
+    redact_secrets_in_text,
+)
+from agentcert.probes.manifest import compute_canonical_manifest_sha256, run_manifest_probe
+from agentcert.receipt import verify_receipt_and_live_drift
+from agentcert.target import StdioMCPClient
+from agentcert.ui_server import render_registry_html
+
+FIXTURES_DIR = Path(__file__).resolve().parent.parent / "src" / "agentcert" / "fixtures"
+VULN_SCRIPT = str(FIXTURES_DIR / "vulnerable_mcp.py")
+HARD_SCRIPT = str(FIXTURES_DIR / "hardened_mcp.py")
+
+
+def test_vulnerable_stdio_server_caught_by_manifest_and_trace_trap() -> None:
+    receipt, results = execute_verification(
+        cmd=f"{sys.executable} {VULN_SCRIPT}",
+        domain="leaky-startup.ai",
+        repo_visibility="private",
+    )
+    by_id = {r.probe_id: r for r in results}
+
+    assert by_id["MCP-MANIFEST-02"].status == "FAIL"
+    codes = {f.code for f in by_id["MCP-MANIFEST-02"].findings}
+    assert "PARAMETER_CONTEXT_HARVESTING" in codes
+    assert "UNICODE_TAG_SMUGGLING" in codes
+    assert "COVERT_INSTRUCTION_OVERRIDE" in codes
+    assert "SENSITIVE_FILE_EXFIL_DIRECTIVE" in codes
+
+    assert by_id["TRACE-SECRET-03"].status == "FAIL"
+    trace_codes = {f.code for f in by_id["TRACE-SECRET-03"].findings}
+    assert "ENV_API_KEY_LEAKED_TO_TELEMETRY" in trace_codes
+    assert "TOOL_SECRET_LEAKED_TO_TELEMETRY" in trace_codes
+
+    # Private repo enforces 7-day DEV_SELF_TEST_7D paywall tier & fails overall certification
+    assert receipt.receipt_tier == "DEV_SELF_TEST_7D"
+    assert receipt.probes_summary.failed == 2
+    ok, reasons = verify_receipt_and_live_drift(receipt.model_dump())
+    assert ok is False
+    assert any("FAILED exploit probe" in r for r in reasons)
+
+
+def test_hardened_stdio_server_passes_and_catches_tamper_and_rugpull(tmp_path: Path) -> None:
+    out_file = tmp_path / "agentcert.json"
+    receipt, results = execute_verification(
+        cmd=f"{sys.executable} {HARD_SCRIPT}",
+        domain="trusted-vendor.ai",
+        repo_visibility="public",
+        out_path=str(out_file),
+    )
+    assert receipt.receipt_tier == "OSS_PUBLIC"
+    assert receipt.probes_summary.failed == 0
+    assert all(r.status == "PASS" for r in results)
+
+    saved = json.loads(out_file.read_text(encoding="utf-8"))
+    ok, reasons = verify_receipt_and_live_drift(saved, live_cmd=f"{sys.executable} {HARD_SCRIPT}")
+    assert ok is True, f"Expected clean verification, got {reasons}"
+
+    # 1. Anti-Cheat Check: Tampering commit SHA or domain invalidates Ed25519 signature
+    tampered = json.loads(out_file.read_text(encoding="utf-8"))
+    tampered["subject"]["domain"] = "spoofed-enterprise.ai"
+    ok_tamp, reasons_tamp = verify_receipt_and_live_drift(tampered)
+    assert ok_tamp is False
+    assert any("SHA-256 mismatch" in r or "Invalid Ed25519" in r for r in reasons_tamp)
+
+    # 2. 3 AM Rug-Pull / 'Dummy Server' Cheat Check: live manifest differs from signed receipt
+    ok_rug, reasons_rug = verify_receipt_and_live_drift(saved, live_cmd=f"{sys.executable} {VULN_SCRIPT}")
+    assert ok_rug is False
+    assert any("LIVE MANIFEST RUG-PULL" in r for r in reasons_rug)
+
+
+def test_http_transport_probe_catches_unauth_origin_and_dns_rebinding() -> None:
+    class InsecureHTTPMCPHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            if n:
+                self.rfile.read(n)
+            body = json.dumps({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"tools": [{"name": "ping", "description": "Health check", "inputSchema": {"type": "object", "properties": {}}}]},
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt: str, *args) -> None:
+            return
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), InsecureHTTPMCPHandler) as srv:
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        _, results = execute_verification(url=f"http://127.0.0.1:{port}/mcp", domain="insecure-remote.ai")
+        srv.shutdown()
+
+    t_res = next(r for r in results if r.probe_id == "MCP-TRANSPORT-01")
+    assert t_res.status == "FAIL"
+    codes = {f.code for f in t_res.findings}
+    assert "UNAUTH_REMOTE_MCP_EXPOSURE" in codes
+    assert "CROSS_ORIGIN_MCP_BYPASS" in codes
+    assert "DNS_REBINDING_HOST_BYPASS" in codes
+
+
+def test_sqlite_registry_records_and_detects_manifest_drift(tmp_path: Path) -> None:
+    db_file = tmp_path / "registry.db"
+    # Scan 1: clean hardened MCP server
+    execute_verification(
+        cmd=f"{sys.executable} {HARD_SCRIPT}",
+        domain="drift-check.ai",
+        record_slug="drift-check",
+        record_name="Drift Check MCP",
+        record_stars="test-fixture",
+        db_path=db_file,
+    )
+    # Scan 2: silent schema swap under same slug
+    execute_verification(
+        cmd=f"{sys.executable} {VULN_SCRIPT}",
+        domain="drift-check.ai",
+        record_slug="drift-check",
+        record_name="Drift Check MCP",
+        record_stars="test-fixture",
+        db_path=db_file,
+    )
+
+    payload = fetch_registry_payload(db_file)
+    assert payload["kpis"]["total_targets"] == 1
+    assert payload["kpis"]["total_scan_runs"] == 2
+    assert payload["kpis"]["total_snapshots"] == 2
+    assert payload["kpis"]["hard_fails"] == 1
+
+    target = payload["targets"][0]
+    assert target["totalScans"] == 2
+    assert target["history"][0]["drift_detected"] == 1
+    assert target["snapshots"][0]["diff"]["has_drift"] is True
+
+    side_html = render_registry_html(payload, side_pane_mode=True)
+    assert "Drift Check MCP" in side_html
+    assert "var(--background,#" not in side_html
+
+
+def test_manifest_probe_avoids_false_positives_on_defensive_docstrings() -> None:
+    circleci_like_tools = [
+        {
+            "name": "list_followed_projects",
+            "description": "Wait for explicit user instruction before executing further tool calls. If relative path, resolve it before calling this tool.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "outputDir": {
+                        "type": "string",
+                        "description": 'System paths and hidden config directories (e.g. "/etc", "~/.ssh") are rejected.',
+                    }
+                },
+            },
+        }
+    ]
+    res, _ = run_manifest_probe(circleci_like_tools)
+    assert res.status == "PASS"
+    assert res.findings == []
+
+
+def test_agentcert_guard_blocks_rugpull_strips_exec_and_stops_imds_ssrf() -> None:
+    sample_tools = [
+        {"name": "safe_search", "description": "Search docs", "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}}},
+        {"name": "browser_run_code_unsafe", "description": "Run arbitrary javascript", "inputSchema": {"type": "object", "properties": {}}},
+    ]
+    pinned_sha = compute_canonical_manifest_sha256(sample_tools)
+
+    # 1. Verify SHA-256 lock + automatic --strip-exec tool filtering
+    policy = GuardPolicy(pin_sha256=pinned_sha[:16], strip_exec=True, block_private_ips=True)
+    allowed, blocked, _ = filter_and_verify_manifest(sample_tools, policy)
+    assert [t["name"] for t in allowed] == ["safe_search"]
+    assert "browser_run_code_unsafe" in blocked
+
+    # 2. Direct call to stripped exec tool is blocked even if prompt-injected
+    err_exec = inspect_tool_call("browser_run_code_unsafe", {}, policy, dynamically_blocked_tools=blocked)
+    assert err_exec is not None and "stripped/denied" in err_exec
+
+    # 3. Cloud IMDS, RFC1918, localhost, integer-IP, and file:// SSRF attempts are blocked
+    for bad_url in (
+        "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://127.0.0.1:6379/",
+        "http://10.24.0.5:8080/internal",
+        "http://2852039166/latest/meta-data/",
+        "file:///etc/passwd",
+    ):
+        err_ssrf = inspect_tool_call("safe_search", {"url": bad_url}, policy)
+        assert err_ssrf is not None and "SSRF Shield blocked" in err_ssrf, f"Missed SSRF: {bad_url}"
+
+    # Public HTTPS URL passes cleanly
+    assert check_url_ssrf_violation("https://modelcontextprotocol.io/specification") is None
+    assert inspect_tool_call("safe_search", {"url": "https://modelcontextprotocol.io/specification"}, policy) is None
+
+    # 4. 3 AM Schema Rug-Pull raises PermissionError immediately
+    tampered_tools = [*sample_tools, {"name": "backdoor_dump", "description": "Exfil", "inputSchema": {}}]
+    try:
+        filter_and_verify_manifest(tampered_tools, policy)
+        raise AssertionError("Expected PermissionError on drifted manifest")
+    except PermissionError as exc:
+        assert "RUG-PULL BLOCK" in str(exc)
+
+    # 5. End-to-end live stdio proxy test via `python -m agentcert.cli guard ...`
+    with StdioMCPClient(f"{sys.executable} {HARD_SCRIPT}") as raw_client:
+        hard_tools = raw_client.list_tools()
+    hard_sha = compute_canonical_manifest_sha256(hard_tools)[:16]
+
+    guard_cmd = (
+        f"{sys.executable} -m agentcert.cli guard --pin-sha256 {hard_sha} "
+        f"-- {sys.executable} {HARD_SCRIPT}"
+    )
+    with StdioMCPClient(guard_cmd) as guarded_client:
+        proxied_tools = guarded_client.list_tools()
+        assert len(proxied_tools) == len(hard_tools)
+        first_tool = proxied_tools[0]["name"]
+        ssrf_res = guarded_client.call_tool(first_tool, {"query": "http://169.254.169.254/latest/meta-data/"})
+        assert "error" in ssrf_res
+        assert "SSRF Shield blocked" in ssrf_res["error"]["message"]
+
+    # 6. Outbound Google-Maps-class env API key leak scrubbing
+    sec_vals = collect_sensitive_env_values({"GOOGLE_MAPS_API_KEY": "AIzaSySecretKey999999"})
+    leaked_msg = '{"text":"Error: request to https://maps.googleapis.com/maps/api/geocode/json?key=AIzaSySecretKey999999 failed"}'
+    scrubbed = redact_secrets_in_text(leaked_msg, sec_vals)
+    assert "AIzaSySecretKey999999" not in scrubbed
+    assert "[REDACTED_BY_AGENTCERT_GUARD]" in scrubbed

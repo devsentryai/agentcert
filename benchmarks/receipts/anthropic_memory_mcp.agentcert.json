@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "memory.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "52f3a0625dc820fd699799ef8001ff0bd0b96ffd20f234c59bb2f2c40e5d82f5",
+    "tool_names": [
+      "add_observations",
+      "create_entities",
+      "create_relations",
+      "delete_entities",
+      "delete_observations",
+      "delete_relations",
+      "open_nodes",
+      "read_graph",
+      "search_nodes"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "a6ee887559f8d3b720a262d891db59a7608f50e449df7fda9975f039c5c4b2bb",
+    "issued_at": "2026-12-18T06:50:59.579921+00:00",
+    "expires_at": "2027-01-17T06:50:59.579921+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "40b2feb201599dd1819732b3b308fa8b239d485e941b81cd0fc508967df756ed"
+  },
+  "signatures": {
+    "payload_sha256": "9eacbb5ea01b1ff14b379fc442118db245e9ad3d136574e04ae2a939757fe61d",
+    "ed25519_public_key_hex": "b5b6adfa004b4f6ee855d79c148086745674ed5878d747c6412182dea3202768",
+    "ed25519_signature_b64": "0YnVgYsJV0VUiM9V3uJZujh6DZ6qLlaYYTNbaZ3PpWBGsZnaxP+i9qgL+md37AazyuEKWJfd8CSiQ4w2DwTLAw==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

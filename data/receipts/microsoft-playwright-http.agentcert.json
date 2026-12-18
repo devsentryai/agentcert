@@ -1,0 +1,71 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "http-local.playwright.microsoft.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "a959fc2f770026751a94da2d0da2cfd723a1636a4d5d95971251e40e551cca68",
+    "tool_names": [
+      "browser_click",
+      "browser_close",
+      "browser_console_messages",
+      "browser_drag",
+      "browser_drop",
+      "browser_emulate_media",
+      "browser_evaluate",
+      "browser_file_upload",
+      "browser_fill_form",
+      "browser_find",
+      "browser_handle_dialog",
+      "browser_hover",
+      "browser_navigate",
+      "browser_navigate_back",
+      "browser_network_request",
+      "browser_network_requests",
+      "browser_press_key",
+      "browser_resize",
+      "browser_run_code_unsafe",
+      "browser_select_option",
+      "browser_snapshot",
+      "browser_tabs",
+      "browser_take_screenshot",
+      "browser_type",
+      "browser_wait_for"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "c24da2f7455f317fb34298503009fc07bc8ad25246d6eedff1fc9b5d6eb409f1",
+    "issued_at": "2026-12-18T07:12:02.526400+00:00",
+    "expires_at": "2027-01-17T07:12:02.526400+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 2,
+    "failed": 1,
+    "results": {
+      "MCP-TRANSPORT-01": "FAIL",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "83a1eb6c33575efe0d1bd966d79d72411385d653cc18fa6e8ba14bbde5fbd516"
+  },
+  "signatures": {
+    "payload_sha256": "ea00023723ced88d9ee616dd5e487dcc2a860726f53a823514b0a71d6f1b6965",
+    "ed25519_public_key_hex": "735ea7e0cdc48ac3c8275e06eb301f617344e14b180954bbbc89608af9bd7e90",
+    "ed25519_signature_b64": "8zk9xu0XMDLRlDSmj1rDmRudCNOijE3BmkY6dnBzPVDjUqcH4pDSE9HzAzgOk3l/8Osv7c9nwGM4DRp+VfEGAw==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

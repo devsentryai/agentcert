@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.env
+.env.*
+*.pem
+*.key
+# Internal founder strategy & outreach playbooks (never publish to public OSS repo)
+PRD.md
+TRACKER.md
+TARGETS_AND_OUTREACH.md
+DISCLOSURES.md

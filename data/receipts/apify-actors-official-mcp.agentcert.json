@@ -1,0 +1,59 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.apify.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "681acbed91f28fc4b343e6534a29887234bd66edd625e3f8640703ad82837165",
+    "tool_names": [
+      "abort-actor-run",
+      "call-actor",
+      "call-actor-mcp-tool",
+      "fetch-actor-details",
+      "fetch-actor-mcp-tool-list",
+      "fetch-apify-docs",
+      "get-actor-run",
+      "get-dataset-items",
+      "get-key-value-store-record",
+      "search-actors",
+      "search-apify-docs",
+      "send-feedback",
+      "send-server-actor-request"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:45:11.261457+00:00",
+    "expires_at": "2027-01-17T07:45:11.261457+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "d86d87404627b9ec46b8527352f780a452edc663cace890e9dbb76328e0c041d"
+  },
+  "signatures": {
+    "payload_sha256": "e5b69f1f991e76cc4eacc8c2b245eba31adfd94cd92bfc2844d9d286baabef95",
+    "ed25519_public_key_hex": "e88b8b1d9269937fc5f8cc8cd1318269ac2646e1d5a5cad5e2490a2f984922f3",
+    "ed25519_signature_b64": "UHANb4/4Ylawj/usOYPCqZ4tSotrEWrvGrr1VJJAViMfSwe+6NGoL5YJuvioJ00LdT4TsRuLHQn+LQwl42PtBg==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

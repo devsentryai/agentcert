@@ -1,0 +1,308 @@
+"""AgentCert CLI: `agentcert verify`, `agentcert guard`, `agentcert inspect`, `agentcert serve`, and `agentcert demo`."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from agentcert.db import DEFAULT_DB_PATH, record_scan_to_db
+from agentcert.guard import GuardPolicy, run_stdio_guard_proxy
+from agentcert.models import AgentCertReceipt, ProbeResult
+from agentcert.probes.manifest import run_manifest_probe
+from agentcert.probes.trace_trap import run_trace_trap_probe
+from agentcert.probes.transport import run_transport_probe
+from agentcert.receipt import build_and_sign_receipt, verify_receipt_and_live_drift
+from agentcert.report import write_html_report
+from agentcert.target import HttpMCPClient, StdioMCPClient
+from agentcert.ui_server import export_static_ui_html, serve_registry_ui
+
+
+def _slugify(val: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", val.lower()).strip("-")
+    return s or "mcp-target"
+
+
+def execute_verification(
+    cmd: Optional[str] = None,
+    url: Optional[str] = None,
+    domain: str = "localhost",
+    auth_token: Optional[str] = None,
+    repo_visibility: str = "local",
+    out_path: Optional[str] = None,
+    env_overrides: Optional[Dict[str, str]] = None,
+    record_slug: Optional[str] = None,
+    record_name: Optional[str] = None,
+    record_stars: str = "",
+    db_path: Optional[Path] = None,
+) -> tuple[AgentCertReceipt, List[ProbeResult]]:
+    if not cmd and not url:
+        raise ValueError("Provide either --cmd '<stdio command>' or --url '<http mcp endpoint>'.")
+
+    # 1. Fetch live tool manifest
+    tools: List[Dict[str, Any]] = []
+    if cmd:
+        with StdioMCPClient(cmd, env_overrides=env_overrides) as client:
+            tools = client.list_tools()
+    elif url:
+        try:
+            tools = HttpMCPClient(url=url, auth_token=auth_token).list_tools()
+        except Exception:
+            tools = []
+
+    # 2. Run Tier-1 Zero-Config Exploit Probes
+    p1 = run_transport_probe(url=url, cmd=cmd, auth_token=auth_token)
+    auth_gated_http = bool(url and not tools and p1.status == "PASS" and not auth_token)
+    p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
+    p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
+    results = [p1, p2, p3]
+
+    # 3. Sign cryptographic receipt
+    tool_names = [str(t.get("name", "")) for t in tools]
+    receipt = build_and_sign_receipt(
+        domain=domain,
+        manifest_sha256=manifest_sha,
+        tool_names=tool_names,
+        probe_results=results,
+        repo_visibility=repo_visibility,
+    )
+
+    if out_path:
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(receipt.model_dump(), indent=2), encoding="utf-8")
+
+    if record_slug:
+        transport_mode = "stdio (local)" if cmd else "Streamable-HTTP"
+        record_scan_to_db(
+            slug=record_slug,
+            name=record_name or domain,
+            package_or_url=cmd or url or domain,
+            transport_mode=transport_mode,
+            receipt=receipt,
+            results=results,
+            raw_tools=tools,
+            stars_or_source=record_stars,
+            db_path=db_path,
+        )
+
+    return receipt, results
+
+
+def _print_probe_report(title: str, receipt: AgentCertReceipt, results: List[ProbeResult]) -> None:
+    print(f"\n{'═' * 72}")
+    print(f"  🛡️  AGENTCERT ZERO-EGRESS CRASH-TEST — {title}")
+    print(f"{'═' * 72}")
+    print(f"  Subject Domain : {receipt.subject.domain}")
+    print(f"  Receipt Tier   : {receipt.receipt_tier} (expires {receipt.ci_provenance.expires_at[:10]})")
+    print(f"  Manifest Pin   : {receipt.subject.mcp_manifest_sha256[:24]}… ({len(receipt.subject.tool_names)} tool(s))")
+    print(f"{'─' * 72}")
+    for r in results:
+        icon = "✅ PASS" if r.status == "PASS" else "❌ FAIL"
+        print(f"  [{icon}] {r.probe_id:<17} {r.name} ({r.duration_ms}ms)")
+        for f in r.findings:
+            print(f"       ↳ [{f.severity}] {f.code}: {f.message}")
+            if f.evidence:
+                print(f"         Evidence: {f.evidence}")
+    print(f"{'─' * 72}")
+    overall = "✅ CERTIFIED (0 FAILED PROBES)" if receipt.probes_summary.failed == 0 else f"❌ BLOCKED ({receipt.probes_summary.failed} PROBE(S) FAILED)"
+    sig_short = (receipt.signatures.ed25519_signature_b64[:28] + "…") if receipt.signatures else "unsigned"
+    print(f"  Verdict        : {overall}")
+    print(f"  Ed25519 Sig    : {sig_short}")
+    print(f"{'═' * 72}\n")
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    rec_slug = None
+    if getattr(args, "record", False) or getattr(args, "slug", None):
+        rec_slug = args.slug or _slugify(args.domain)
+    db_path = Path(args.db) if getattr(args, "db", None) else None
+
+    receipt, results = execute_verification(
+        cmd=args.cmd,
+        url=args.url,
+        domain=args.domain,
+        auth_token=args.token,
+        repo_visibility=args.visibility,
+        out_path=args.out,
+        record_slug=rec_slug,
+        record_name=getattr(args, "name", None) or args.domain,
+        record_stars=getattr(args, "stars", "") or "",
+        db_path=db_path,
+    )
+    _print_probe_report(args.domain, receipt, results)
+    if rec_slug:
+        print(f"  🗄️  Recorded longitudinal scan to SQLite registry: {db_path or DEFAULT_DB_PATH} (slug={rec_slug})")
+    if args.out:
+        print(f"  📄 Signed receipt written to: {args.out}")
+    if getattr(args, "html", None):
+        write_html_report(receipt, results, args.html)
+        print(f"  🌐 Visual HTML report written to: {args.html}")
+    return 0 if receipt.probes_summary.failed == 0 else 1
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    upstream_cmd = args.cmd or ""
+    if getattr(args, "upstream", None):
+        rem = [tok for tok in args.upstream if tok != "--"]
+        if rem:
+            upstream_cmd = " ".join(shlex.quote(tok) for tok in rem)
+    if not upstream_cmd:
+        raise ValueError("Provide --cmd '<mcp command>' or '-- <command args...>' to agentcert guard.")
+
+    allow_set = [x.strip() for x in (args.allow_tools or "").split(",") if x.strip()]
+    deny_set = [x.strip() for x in (args.deny_tools or "").split(",") if x.strip()]
+
+    if args.receipt:
+        policy = GuardPolicy.from_receipt(
+            receipt_path=args.receipt,
+            allow_tools=allow_set,
+            deny_tools=deny_set,
+            strip_exec=args.strip_exec,
+            block_private_ips=not args.allow_private_ips,
+        )
+    else:
+        policy = GuardPolicy(
+            pin_sha256=(args.pin_sha256 or "").strip() or None,
+            allow_tools=set(allow_set),
+            deny_tools=set(deny_set),
+            strip_exec=args.strip_exec,
+            block_private_ips=not args.allow_private_ips,
+            resolve_dns_for_ssrf=args.resolve_dns,
+        )
+
+    return run_stdio_guard_proxy(upstream_cmd=upstream_cmd, policy=policy)
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    db_path = Path(args.db) if getattr(args, "db", None) else DEFAULT_DB_PATH
+    if getattr(args, "export_html", None):
+        data = export_static_ui_html(args.export_html, db_path=db_path, side_pane_mode=getattr(args, "side_pane", False))
+        print(f"  🌐 Exported registry HTML ({data['kpis']['total_targets']} targets) to: {args.export_html}")
+        return 0
+    serve_registry_ui(host=args.host, port=args.port, db_path=db_path)
+    return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    target = args.receipt
+    if target.startswith("http://") or target.startswith("https://"):
+        url = target if target.endswith(".json") else target.rstrip("/") + "/.well-known/agentcert.json"
+        with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            data = resp.json()
+    else:
+        data = json.loads(Path(target).read_text(encoding="utf-8"))
+
+    ok, reasons = verify_receipt_and_live_drift(
+        data,
+        live_url=args.live_url,
+        live_cmd=args.live_cmd,
+        auth_token=args.token,
+    )
+    domain = (data.get("subject") or {}).get("domain", "unknown")
+    tier = data.get("receipt_tier", "unknown")
+    if ok:
+        print(f"✅ VERIFIED: {domain} [{tier}] — Ed25519 signature valid, unexpired, 0 failed probes, 0 live manifest drift.")
+        return 0
+    print(f"❌ VERIFICATION FAILED for {domain}:")
+    for r in reasons:
+        print(f"  - {r}")
+    return 1
+
+
+def cmd_demo(_args: argparse.Namespace) -> int:
+    """Runs a 5-second end-to-end exploit vs. hardened certification & rug-pull detection demo."""
+    py = sys.executable
+    vuln_script = str(Path(__file__).resolve().parent / "fixtures" / "vulnerable_mcp.py")
+    hard_script = str(Path(__file__).resolve().parent / "fixtures" / "hardened_mcp.py")
+
+    r_vuln, res_vuln = execute_verification(cmd=f"{py} {vuln_script}", domain="untrusted-vendor.ai")
+    _print_probe_report("1/3 VULNERABLE MCP TARGET (EXPECTED BLOCK)", r_vuln, res_vuln)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out_file = str(Path(tmp) / "agentcert.json")
+        r_hard, res_hard = execute_verification(
+            cmd=f"{py} {hard_script}",
+            domain="hardened-vendor.ai",
+            repo_visibility="public",
+            out_path=out_file,
+        )
+        _print_probe_report("2/3 HARDENED MCP TARGET (EXPECTED PASS)", r_hard, res_hard)
+
+        print("  🔍 3/3 BUYER VERIFICATION + SIMULATED 3 AM RUG-PULL CHECK:")
+        receipt_json = json.loads(Path(out_file).read_text(encoding="utf-8"))
+        ok_clean, _ = verify_receipt_and_live_drift(receipt_json, live_cmd=f"{py} {hard_script}")
+        print(f"     • Against authentic hardened server : {'✅ VALID & UNMODIFIED' if ok_clean else '❌ FAILED'}")
+
+        ok_rugpull, reasons = verify_receipt_and_live_drift(receipt_json, live_cmd=f"{py} {vuln_script}")
+        print(f"     • After 3 AM silent tool rug-pull   : {'❌ CAUGHT -> ' + reasons[0] if not ok_rugpull else '⚠️ MISSED'}\n")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="agentcert", description="Zero-egress AI & MCP exploit crash-tester & trust-receipt CLI.")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_ver = sub.add_parser("verify", help="Run zero-egress exploit probes and emit a signed receipt.")
+    p_ver.add_argument("--cmd", help="Local stdio MCP command (e.g. 'python server.py')")
+    p_ver.add_argument("--url", help="Remote HTTP MCP endpoint URL")
+    p_ver.add_argument("--domain", default="localhost", help="Vendor domain bound into receipt")
+    p_ver.add_argument("--token", help="Bearer token for authenticated HTTP MCP targets")
+    p_ver.add_argument("--visibility", choices=["public", "private", "local"], default="local")
+    p_ver.add_argument("--out", help="Path to write signed receipt JSON (e.g. .well-known/agentcert.json)")
+    p_ver.add_argument("--html", help="Path to write human-readable HTML security report")
+    p_ver.add_argument("--attest-oidc", action="store_true", help="Bind ambient CI OIDC token claims")
+    p_ver.add_argument("--record", action="store_true", help="Record scan run & manifest snapshot into SQLite registry.db")
+    p_ver.add_argument("--slug", help="Target slug in registry.db (implies --record)")
+    p_ver.add_argument("--name", help="Human-readable target display name for registry.db")
+    p_ver.add_argument("--stars", help="GitHub stars or package source label for registry.db")
+    p_ver.add_argument("--db", help="Custom SQLite registry.db path")
+    p_ver.set_defaults(func=cmd_verify)
+
+    p_grd = sub.add_parser(
+        "guard",
+        help="Wrap any stdio MCP server with SHA-256 manifest pinning, tool stripping & internal-IP SSRF blocking.",
+    )
+    p_grd.add_argument("--cmd", help="Upstream stdio MCP command string")
+    p_grd.add_argument("--pin-sha256", help="Expected canonical tools/list SHA-256 prefix or full hash")
+    p_grd.add_argument("--receipt", help="Signed agentcert.json receipt path (verifies signature + pins manifest)")
+    p_grd.add_argument("--allow-tools", help="Comma-separated allowlist of tool names")
+    p_grd.add_argument("--deny-tools", help="Comma-separated denylist of tool names (e.g. browser_run_code_unsafe)")
+    p_grd.add_argument("--strip-exec", action="store_true", help="Automatically strip dynamic code/shell/SQL exec tools")
+    p_grd.add_argument("--allow-private-ips", action="store_true", help="Disable RFC1918/localhost/IMDS SSRF blocker")
+    p_grd.add_argument("--resolve-dns", action="store_true", help="Resolve hostnames via DNS to block DNS-rebound private IPs")
+    p_grd.add_argument("upstream", nargs=argparse.REMAINDER, help="Upstream command after '--' (e.g. -- npx -y @playwright/mcp)")
+    p_grd.set_defaults(func=cmd_guard)
+
+    p_srv = sub.add_parser("serve", help="Serve live web UI app reading directly from SQLite registry.db.")
+    p_srv.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1)")
+    p_srv.add_argument("--port", type=int, default=8787, help="Bind port (default 8787)")
+    p_srv.add_argument("--db", help="Custom SQLite registry.db path")
+    p_srv.add_argument("--export-html", help="Export static self-contained HTML snapshot and exit")
+    p_srv.add_argument("--side-pane", action="store_true", help="Strip CSS var hex fallbacks for host theme preview")
+    p_srv.set_defaults(func=cmd_serve)
+
+    p_ins = sub.add_parser("inspect", help="Verify a signed receipt JSON/domain and optional live manifest drift.")
+    p_ins.add_argument("receipt", help="Path to agentcert.json or https://<domain>")
+    p_ins.add_argument("--live-url", help="Live HTTP MCP endpoint to cross-check manifest hash")
+    p_ins.add_argument("--live-cmd", help="Live stdio MCP command to cross-check manifest hash")
+    p_ins.add_argument("--token", help="Bearer token for authenticated live endpoint")
+    p_ins.set_defaults(func=cmd_inspect)
+
+    p_demo = sub.add_parser("demo", help="Run 5-second live vulnerable vs. hardened + rug-pull demo.")
+    p_demo.set_defaults(func=cmd_demo)
+
+    parsed = parser.parse_args(argv)
+    return int(parsed.func(parsed))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

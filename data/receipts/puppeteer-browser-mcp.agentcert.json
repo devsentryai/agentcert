@@ -1,0 +1,53 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "puppeteer.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "e17a957ab94ce77a4aff643015827a8f24322c4401962e816b694e9a5deec7e8",
+    "tool_names": [
+      "puppeteer_click",
+      "puppeteer_evaluate",
+      "puppeteer_fill",
+      "puppeteer_hover",
+      "puppeteer_navigate",
+      "puppeteer_screenshot",
+      "puppeteer_select"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "3bf8184575e8c1336ac8cefa878f5447c65585d50b2347767f3f106c80499ac2",
+    "issued_at": "2026-12-18T07:08:37.921618+00:00",
+    "expires_at": "2027-01-17T07:08:37.921618+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "4bff3bd5abb24da0fefe8278b08a69f8cfbb6397282177aac6794c8aea4e82c6"
+  },
+  "signatures": {
+    "payload_sha256": "1a38d71076d8c1ea33d745e543575ae77989b09864a6d517a07444d3f8603957",
+    "ed25519_public_key_hex": "f64ff0bbb1ac5574aa0660bda575529e052ae8f944dc8019f593b8dce7f69a67",
+    "ed25519_signature_b64": "8ow2IhyefzGOJ1tD5jDOyOKYOoAWrUSC60sl5s088l/wfy/RLKJS63I9IT93Ji6McChUOs5dHtMUkTfWIcTGDg==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

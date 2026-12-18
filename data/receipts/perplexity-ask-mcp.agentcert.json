@@ -1,0 +1,47 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.perplexity.ai",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "0a72296d59592b3953d6e299390bbbc013e967d9066036ff1db47a3a9f19d686",
+    "tool_names": [
+      "perplexity_ask"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:14.851996+00:00",
+    "expires_at": "2027-01-17T07:44:14.851996+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "8ee3001eb06e358d54701b71f8cf8086fba28564e6a0684c6dd7ae514ea8bc50"
+  },
+  "signatures": {
+    "payload_sha256": "5573bef9cb2daecfbe58f556d309b0e94522926fd26655032c2ec81af5c53ec2",
+    "ed25519_public_key_hex": "4803a70bbf888bf7beb18ac7c588b81f457c8fefb82002867002c012816ab460",
+    "ed25519_signature_b64": "p934lcsUzNDfXwY6aj+yeidfdikkTMQUspS4LG5SM1hbBbQOowoRL63xPL/vClfTYCufWJXnmjNueNSxbip3BQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

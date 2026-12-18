@@ -1,0 +1,47 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "postgres.modelcontextprotocol.io",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "ff37cacf3a428367d03c282e191540ed4861b3cd0e347257fd4900ee0a4d115e",
+    "tool_names": [
+      "query"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:55.071620+00:00",
+    "expires_at": "2027-01-17T07:44:55.071620+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "9523f1d312b3bb8669c734dba2fbb7bc1732294136f0edbf5f1132f92696019c"
+  },
+  "signatures": {
+    "payload_sha256": "cd1c998302d9b9d995ac53560ea215bf6267d2c8ba5f9376145d2d8200144d0b",
+    "ed25519_public_key_hex": "de0e9c1562484d44f81e261660f3f10cdb3b62f308ac9a630302d3a3e585b115",
+    "ed25519_signature_b64": "xX0tI+Z/Td+n6nvYN6xYntJVpO09zZVlB30EvV1i2VQnE+PEK+U+RZRsxJxADU8+Ez3kxiygvxZFJsWSxc/VAQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

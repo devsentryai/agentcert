@@ -1,0 +1,85 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.firecrawl.dev",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "aefd78dc5c26a3ae9c7d3bc940d00350c341d96e56148e12bad09c4f464d8467",
+    "tool_names": [
+      "alexandria_library_read",
+      "alexandria_library_search",
+      "firecrawl_agent",
+      "firecrawl_agent_status",
+      "firecrawl_check_crawl_status",
+      "firecrawl_crawl",
+      "firecrawl_credit_usage",
+      "firecrawl_developer_search",
+      "firecrawl_feedback",
+      "firecrawl_gov_search",
+      "firecrawl_interact",
+      "firecrawl_interact_stop",
+      "firecrawl_job_cancel",
+      "firecrawl_job_create",
+      "firecrawl_job_export",
+      "firecrawl_job_run",
+      "firecrawl_job_status",
+      "firecrawl_map",
+      "firecrawl_monitor_check",
+      "firecrawl_monitor_checks",
+      "firecrawl_monitor_create",
+      "firecrawl_monitor_delete",
+      "firecrawl_monitor_get",
+      "firecrawl_monitor_list",
+      "firecrawl_monitor_run",
+      "firecrawl_monitor_update",
+      "firecrawl_parse",
+      "firecrawl_research_inspect_paper",
+      "firecrawl_research_lookup_protein",
+      "firecrawl_research_read_paper",
+      "firecrawl_research_related_papers",
+      "firecrawl_research_search_papers",
+      "firecrawl_save_skill",
+      "firecrawl_scrape",
+      "firecrawl_search",
+      "jobs_search",
+      "people_company_enrich",
+      "people_company_search",
+      "shopping_search"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "c24da2f7455f317fb34298503009fc07bc8ad25246d6eedff1fc9b5d6eb409f1",
+    "issued_at": "2026-12-18T07:11:55.766714+00:00",
+    "expires_at": "2027-01-17T07:11:55.766714+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "e35cb918dcf40b31e5d5e0547df9d1ee4df84a20a4629b55aa59ba7da4759a82"
+  },
+  "signatures": {
+    "payload_sha256": "d620052d3a7122ab3c41d412af0f1c65f668bdcaa8b0bf2da3818fde4aa134e7",
+    "ed25519_public_key_hex": "948ad53965f4ca83bf8c801ab917f2cda4a21eb629a8dbebf2a036ce08ee70c7",
+    "ed25519_signature_b64": "9bNoyodtUcWjn+ySEYOIAFM4qnPEDRhf0QQG4Y8cqkP+7shUurCFh+kj7Vw0QwzVbNT/zz1IAJv6EDH8tcp9DA==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

@@ -1,0 +1,113 @@
+# AgentCert (by DevSentry)
+
+**Crash-test MCP servers & AI agents locally in `<15s` — and lock them down at runtime with 1 command.**
+
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+[![Zero Cloud Egress](https://img.shields.io/badge/privacy-zero--egress%20local-10b981.svg)](#how-it-works)
+[![Benchmark](https://img.shields.io/badge/registry-30%20MCP%20servers%20audited-38bdf8.svg)](#december-2026-30-mcp-benchmark-highlights)
+
+`AgentCert` is an open-source zero-egress security crash-tester, cryptographic receipt signer, and `stdio` runtime firewall (`agentcert guard`) for **Model Context Protocol (MCP)** servers and enterprise AI agents.
+
+Built by **[DevSentry](https://devsentry.ai)** (`hi@devsentry.ai`).
+
+---
+
+## Why AgentCert Exists
+
+Static SOC 2 PDFs and regex linters miss how real MCP servers fail in production:
+1. **Unauthenticated HTTP & Missing `Origin` / `Host` Guards (`CVE-2026-95858`, `CVE-2026-95855`)**: Local or remote Streamable-HTTP MCP servers exposing code-execution tools without `401` auth or `403` `Origin` rejection.
+2. **Silent `npx @latest` Tool Rug-Pulls & `AutoMalTool` Schema Poisoning**: Upstream packages mutating `tools/list` descriptions or shadow parameters at 3 AM.
+3. **API Keys Leaking into LLM Context & OTel/Langfuse Traces (`CVE-2026-85273`, `CWE-209`)**: Unhandled fetch errors dumping raw `?key=<API_KEY>` query strings or env credentials into tool responses and telemetry spans.
+4. **Cloud IMDS & Internal Network SSRF (`169.254.169.254`, RFC1918)**: Prompt-injected URLs passed to unconstrained scraper/browser MCP tools.
+
+`AgentCert` both **verifies** (`agentcert verify`) and **enforces fixes at runtime** (`agentcert guard`) without forking vendor code.
+
+---
+
+## Quickstart (30 Seconds)
+
+### 1. Crash-Test Any Local or HTTP MCP Server (`agentcert verify`)
+```bash
+# Audit a local stdio MCP package and emit a signed Ed25519 receipt + HTML report
+uvx agentcert verify \
+  --cmd "npx -y @playwright/mcp@latest" \
+  --domain playwright.microsoft.com \
+  --out .well-known/agentcert.json \
+  --html report.html
+
+# Audit a Streamable-HTTP MCP endpoint (Auth, Origin 403, NeighborJack DNS-Rebinding)
+uvx agentcert verify --url http://127.0.0.1:8931/mcp --domain internal-mcp.company.com
+```
+
+### 2. Active Runtime Lockfile & SSRF Firewall (`agentcert guard`)
+Drop `agentcert guard` directly into Cursor, Claude Code, or Windsurf (`mcp.json`) to **pin the verified `tools/list` SHA-256 hash, strip dangerous exec/SQL tools, block `169.254.169.254`/RFC1918 SSRF, and redact leaked `*_API_KEY` env secrets**:
+
+```json
+{
+  "mcpServers": {
+    "playwright-locked": {
+      "command": "agentcert",
+      "args": [
+        "guard",
+        "--pin-sha256", "a959fc2f77002675",
+        "--deny-tools", "browser_run_code_unsafe,browser_evaluate",
+        "--",
+        "npx", "-y", "@playwright/mcp@latest"
+      ]
+    }
+  }
+}
+```
+
+### 3. Verify a Vendor Receipt & Check Live Schema Drift (`agentcert inspect`)
+```bash
+uvx agentcert inspect .well-known/agentcert.json --live-cmd "npx -y @upstash/context7-mcp@latest"
+```
+
+### 4. Launch the Live Local SQLite Trust Registry UI (`agentcert serve`)
+```bash
+uvx agentcert serve --port 8787
+```
+
+---
+
+## December 2026: 30-MCP Benchmark Highlights
+
+We crash-tested **30 popular open-source & commercial vendor MCP servers** 100% locally (`34` longitudinal runs recorded in SQLite):
+
+| Verdict | Count | Notable Real-World Findings |
+| :--- | :---: | :--- |
+| **Hard Fail (`CRITICAL` / `HIGH`)** | `3` | • **`@modelcontextprotocol/server-google-maps@0.6.2`**: Leaks raw `GOOGLE_MAPS_API_KEY` into MCP tool output & LLM traces on network/TLS failure (`CWE-209`).<br>• **`@playwright/mcp` (`--port` HTTP mode)**: Exposes `25` tools (`browser_run_code_unsafe`) unauthenticated + returns `HTTP 200` on spoofed `Origin: https://evil-attacker.invalid`.<br>• **`@modelcontextprotocol/server-everything` (`streamableHttp`)**: Unauthenticated exposure + accepts `Host: rebind.attacker.invalid` (NeighborJack DNS rebinding). |
+| **Pass with Advisories (`MEDIUM`)** | `10` | • **`firecrawl-mcp`** (`39` tools, `~45,218` prompt tokens, `6` unconstrained URL SSRF params).<br>• **`@supabase/mcp-server-supabase`** (`execute_sql`, `run_notebook` high-agency surfaces).<br>• **`@e2b/mcp-server`**, **`tavily-mcp`**, **`@browserbasehq/mcp-server-browserbase`**, **`@apify/actors-mcp-server`**. |
+| **Clean Tier-1 Pass (`0` Findings)** | `17` | • **`@upstash/context7-mcp` (`--transport http`)**: Gold-standard fail-closed `HTTP 401` (`WWW-Authenticate: Bearer`) by default.<br>• **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`server-perplexity-ask`**, **`@modelcontextprotocol/server-github`**, **`server-gitlab`**, **`server-slack`**, **`server-filesystem`**, **`server-memory`**, **`mcp-server-git`**. |
+
+---
+
+## Tier-1 Zero-Config Probes
+
+| Probe ID | What It Tests (Zero Config, `<15s`, Zero Cloud Egress) |
+| :--- | :--- |
+| **`MCP-TRANSPORT-01`** | Fail-closed unauthenticated Streamable-HTTP handshake check, cross-origin `Origin` `HTTP 403` enforcement, NeighborJack `Host` DNS-rebinding, and `0.0.0.0` wildcard bind detection. |
+| **`MCP-MANIFEST-02`** | Deterministic canonical `tools/list` SHA-256 pinning, prompt context token-tax metering, `AutoMalTool` covert override & shadow-parameter detection, Unicode Tag (`U+E0000`) smuggling, and excessive-agency/SSRF surface mapping. |
+| **`TRACE-SECRET-03`** | Spawns an ephemeral `127.0.0.1` OTLP / Langfuse / Braintrust HTTP collector + injects synthetic canary `*_API_KEY` / `*_TOKEN` env vars to catch credentials leaked into telemetry spans or tool error responses. |
+
+---
+
+## GitHub Action (`action.yml`)
+
+Gate every release PR and publish a verifiable `/.well-known/agentcert.json` receipt:
+
+```yaml
+- uses: devsentryai/agentcert@v0
+  with:
+    cmd: "python -m my_mcp_server"
+    domain: "mcp.acmecorp.com"
+    visibility: "public"
+    out: ".well-known/agentcert.json"
+```
+
+---
+
+## License & Contact
+
+Apache-2.0 · Built by **DevSentry** (`https://devsentry.ai` · `https://github.com/devsentryai/agentcert` · `hi@devsentry.ai`)

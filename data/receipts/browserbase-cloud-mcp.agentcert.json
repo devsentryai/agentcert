@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.browserbase.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "141313f7a5e1159ec8a4060368794f517853789f515ef990c5e970be8b8cec57",
+    "tool_names": [
+      "browserbase_screenshot",
+      "browserbase_session_close",
+      "browserbase_session_create",
+      "browserbase_stagehand_act",
+      "browserbase_stagehand_agent",
+      "browserbase_stagehand_extract",
+      "browserbase_stagehand_get_url",
+      "browserbase_stagehand_navigate",
+      "browserbase_stagehand_observe"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:07.305053+00:00",
+    "expires_at": "2027-01-17T07:44:07.305053+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "831dda80cc011658bbb9945092aba4cf1dbccab7e19b72f6e9f81d985a777909"
+  },
+  "signatures": {
+    "payload_sha256": "b35604f6b5d42eb36e7113e0b199d48a3c6b73dcfb821b18ab3ed3b5fe189d95",
+    "ed25519_public_key_hex": "f5176a7243a2a74e867c55b6865ea8a7b56090943408c0c5842b8ccb9c587621",
+    "ed25519_signature_b64": "PUbcxUz3l2mYSLve+niZS+r6C91y+A02FeztbZkWYdSnaIPR9K2VpupGEXv2b0YV3UhV5ujrORZ1LCboJkFOBQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}

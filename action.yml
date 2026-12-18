@@ -1,0 +1,29 @@
+name: "AgentCert Zero-Egress AI & MCP Crash-Test"
+description: "Runs deterministic AI/MCP infrastructure exploit probes locally in CI and emits an OIDC-bound /.well-known/agentcert.json receipt."
+inputs:
+  url:
+    description: "Target HTTP/SSE MCP endpoint URL (optional if cmd is provided)"
+    required: false
+    default: ""
+  cmd:
+    description: "Local stdio MCP server command (optional if url is provided)"
+    required: false
+    default: ""
+  domain:
+    description: "Vendor domain for the trust receipt"
+    required: true
+  output:
+    description: "Output receipt file path"
+    required: false
+    default: ".well-known/agentcert.json"
+runs:
+  using: "composite"
+  steps:
+    - name: Install uv & Run AgentCert
+      shell: bash
+      run: |
+        pip install -q "${{ github.action_path }}"
+        ARGS=(verify --domain "${{ inputs.domain }}" --out "${{ inputs.output }}" --attest-oidc)
+        if [ -n "${{ inputs.url }}" ]; then ARGS+=(--url "${{ inputs.url }}"); fi
+        if [ -n "${{ inputs.cmd }}" ]; then ARGS+=(--cmd "${{ inputs.cmd }}"); fi
+        agentcert "${ARGS[@]}"

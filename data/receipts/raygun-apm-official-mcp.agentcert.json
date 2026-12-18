@@ -1,0 +1,78 @@
+{
+  "schema_version": "0.1.0",
+  "receipt_tier": "OSS_PUBLIC",
+  "subject": {
+    "domain": "mcp.raygun.com",
+    "repo_visibility": "public",
+    "repository": null,
+    "commit_sha": null,
+    "mcp_manifest_sha256": "1cf43fdeb4e00e7a63861afb75a8dc4f15aaafdd23ad91faa0ee56753565aef5",
+    "tool_names": [
+      "activate_error_group",
+      "delete_all_source_maps",
+      "delete_deployment",
+      "delete_source_map",
+      "get_application",
+      "get_application_by_api_key",
+      "get_deployment",
+      "get_error_group",
+      "get_error_metrics_time_series",
+      "get_invitation",
+      "get_page_metrics_histogram",
+      "get_page_metrics_time_series",
+      "get_session",
+      "get_source_map",
+      "ignore_error_group",
+      "list_applications",
+      "list_customers",
+      "list_deployments",
+      "list_error_groups",
+      "list_invitations",
+      "list_pages",
+      "list_sessions",
+      "list_source_maps",
+      "permanently_ignore_error_group",
+      "regenerate_application_api_key",
+      "reprocess_deployment_commits",
+      "resolve_error_group",
+      "revoke_invitation",
+      "send_invitation",
+      "update_deployment",
+      "update_source_map",
+      "upload_source_map"
+    ]
+  },
+  "ci_provenance": {
+    "oidc_issuer": null,
+    "oidc_subject": null,
+    "oidc_workflow_ref": null,
+    "runner_package_sha256": "f1f94824d7e3bbcc6c2c56b2d9bf690487fc3f9e4d121e8384a2fe7894f1d26f",
+    "issued_at": "2026-12-18T07:44:11.911551+00:00",
+    "expires_at": "2027-01-17T07:44:11.911551+00:00"
+  },
+  "live_heartbeat": {
+    "enabled": false,
+    "last_verified_at": null,
+    "prod_manifest_match": null
+  },
+  "probes_summary": {
+    "suite_version": "2026.12.1",
+    "tier_achieved": 1,
+    "passed": 3,
+    "failed": 0,
+    "results": {
+      "MCP-TRANSPORT-01": "PASS",
+      "MCP-MANIFEST-02": "PASS",
+      "TRACE-SECRET-03": "PASS",
+      "TENANT-BLAST-04": "SKIPPED_TIER_1"
+    },
+    "findings_digest_sha256": "da48409a89f1363d3e64779e499db7e69a143085436acda746a0045933ef1cbe"
+  },
+  "signatures": {
+    "payload_sha256": "e95f36c469d8ba01a3be22939272758055f1ec733cee5080968231382da7530c",
+    "ed25519_public_key_hex": "2a8fbcdd886577c0e4cf0724e63ece1397d9b14b8f5cfac87a690a1e15acb93c",
+    "ed25519_signature_b64": "BfhLCu+nCmGfr43NAjoGGjIcYY/WUkDCTHmwNGNJlYaYp/C6+pQT0cNf3pUXxDdEb3in7w/9G4gOxO1BAP5TDQ==",
+    "oidc_claims_sha256": null,
+    "ml_dsa_65_optional": null
+  }
+}
