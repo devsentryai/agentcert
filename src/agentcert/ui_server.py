@@ -1,78 +1,566 @@
-"""Thin Live Web UI App & Static Snapshot Renderer backed directly by SQLite `registry.db`.
+"""Enterprise Trust & Crash-Test Console (`agentcert serve` & static `/agentcert/` export).
 
-- Live mode (`agentcert serve --port 8787`): Reads `registry.db` dynamically on every page load /
-  API poll so every new CLI scan appears immediately without rebuilding.
-- Static artifact export (`export_static_ui_html`): Embeds the latest `registry.db` payload into a
-  zero-server HTML file for Antigravity side-pane preview or $0 GitHub/Cloudflare Pages hosting.
+Precision 1px hairline-grid security interface in DevSentry's Crisp Light + Enterprise Royal Blue
+design system, backed directly by SQLite `registry.db`:
+- Pure self-contained CSS (zero external JS/Tailwind CDN dependency — works 100% air-gapped).
+- Bespoke DevSentry Isometric Bastion & AgentCert Cryptographic Merkle-Seal vector marks.
+- 5-cell telemetry strip, T1/M2/S3 probe matrix cells, HTTP/STDIO transport badges, 7-section
+  deep engineering inspector, longitudinal drift ledger, and one-click `agentcert guard` policy copy.
 """
 from __future__ import annotations
 
 import http.server
 import json
-import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from agentcert.db import DEFAULT_DB_PATH, fetch_registry_payload
+
+# Bespoke geometric vector marks (shared brand architecture)
+DEVSENTRY_LOGO_SVG = """<svg width="32" height="32" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="DevSentry mark">
+  <rect width="36" height="36" rx="9" fill="#2563EB"/>
+  <path d="M8.5 11.8L18 6.3L27.5 11.8L23.9 13.9L18 10.5L12.1 13.9V22.1L18 25.5V29.7L8.5 24.2V11.8Z" fill="#FFFFFF"/>
+  <path d="M27.5 15V24.2L20.1 28.5V24.4L23.9 22.1V17.1L18 20.5L14.5 18.5L23.9 13L27.5 15Z" fill="#93C5FD"/>
+  <path d="M18 13.3L21.2 15.1L18 16.9L14.8 15.1L18 13.3Z" fill="#FFFFFF"/>
+</svg>"""
+
+AGENTCERT_LOGO_SVG = """<svg width="32" height="32" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="AgentCert mark">
+  <rect width="36" height="36" rx="9" fill="#0F172A"/>
+  <path d="M13.2 6.5H22.8L29.5 13.2V22.8L22.8 29.5H13.2L6.5 22.8V13.2L13.2 6.5Z" stroke="#60A5FA" stroke-width="2"/>
+  <path d="M18 6.5V9.3M29.5 18H26.7M18 29.5V26.7M6.5 18H9.3" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="square"/>
+  <path d="M18 11.5L23.4 16.9L19.9 20.4V25H16.1V20.4L12.6 16.9L18 11.5Z" fill="#FFFFFF"/>
+  <circle cx="18" cy="16.8" r="2" fill="#2563EB"/>
+</svg>"""
 
 _UI_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AgentCert — Live Trust &amp; Crash-Test Registry</title>
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <title>AgentCert Registry — DevSentry Security Console</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cpath d='M12.2 3H23.8L33 12.2V23.8L23.8 33H12.2L3 23.8V12.2L12.2 3Z' fill='%23EFF6FF' stroke='%232563EB' stroke-width='2.6'/%3E%3Cpath d='M18 9.2L24.8 16L20.3 20.5V26.8H15.7V20.5L11.2 16L18 9.2Z' fill='%230F172A'/%3E%3Ccircle cx='18' cy='15.8' r='2.3' fill='%2310B981'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; background: #f1f5f9; color: #0f172a; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    code, pre, .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-track { background: #f8fafc; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+
+    /* Unified Sticky Top Menu (Pixel-identical across /, /platform/, and /agentcert/) */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 28px;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand-lockup { display: flex; align-items: center; gap: 10px; }
+    .brand-link { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.02em; color: #0f172a; }
+    .brand-sep { color: #cbd5e1; font-size: 15px; }
+    .sub-lockup { display: flex; align-items: center; gap: 7px; }
+    .sub-name { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: #2563eb; }
+    .db-meta {
+      font-size: 11px;
+      color: #64748b;
+      padding-left: 10px;
+      margin-left: 4px;
+      border-left: 1px solid #e2e8f0;
+    }
+
+    .nav-right { display: flex; align-items: center; gap: 24px; font-size: 14px; font-weight: 500; color: #475569; }
+    .nav-right a:hover { color: #0f172a; }
+    .nav-right a.active { color: #2563eb; font-weight: 600; }
+    .btn-blue {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 8px;
+      background: #2563eb;
+      color: #ffffff !important;
+      font-size: 13.5px;
+      font-weight: 600;
+      border: 1px solid #2563eb;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .btn-blue:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+    /* Main 1px Architectural Rail Container */
+    .rail {
+      max-width: 1240px;
+      margin: 0 auto;
+      background: #ffffff;
+      border-left: 1px solid #cbd5e1;
+      border-right: 1px solid #cbd5e1;
+      min-height: calc(100vh - 64px);
+    }
+
+    /* 5-Cell Telemetry Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      border-bottom: 1px solid #cbd5e1;
+      background: #f8fafc;
+    }
+    .kpi-cell {
+      padding: 15px 20px;
+      border-right: 1px solid #e2e8f0;
+    }
+    .kpi-cell:last-child { border-right: none; }
+    .kpi-idx { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
+    .kpi-val { font-size: 25px; font-weight: 700; margin-top: 4px; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .c-navy { color: #0f172a; }
+    .c-blue { color: #2563eb; }
+    .c-red { color: #dc2626; }
+    .c-amber { color: #d97706; }
+    .c-green { color: #059669; }
+
+    /* Filter & Search Control Rail */
+    .control-rail {
+      padding: 10px 20px;
+      border-bottom: 1px solid #cbd5e1;
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .filter-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ftab {
+      padding: 5px 11px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      background: #f8fafc;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+      cursor: pointer;
+    }
+    .ftab:hover { color: #0f172a; border-color: #94a3b8; }
+    .ftab.active { background: #2563eb; color: #ffffff; border-color: #1d4ed8; }
+
+    .search-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .legend { font-size: 10.5px; color: #64748b; letter-spacing: 0.03em; }
+    .search-box {
+      width: 260px;
+      padding: 5px 10px;
+      border-radius: 3px;
+      font-size: 12px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #0f172a;
+      outline: none;
+    }
+    .search-box:focus { background: #ffffff; border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12); }
+
+    /* Master-Detail Split Console */
+    .console-split {
+      display: grid;
+      grid-template-columns: 5fr 7fr;
+      align-items: stretch;
+    }
+    .ledger-list {
+      border-right: 1px solid #cbd5e1;
+      max-height: calc(100vh - 175px);
+      overflow-y: auto;
+      background: #ffffff;
+    }
+    .pkg-row {
+      width: 100%;
+      text-align: left;
+      background: #ffffff;
+      border: none;
+      border-bottom: 1px solid #e2e8f0;
+      border-left: 3px solid transparent;
+      padding: 13px 16px;
+      cursor: pointer;
+      display: block;
+      font-family: inherit;
+      transition: background 0.1s ease;
+    }
+    .pkg-row:hover { background: #f8fafc; }
+    .pkg-row.selected {
+      background: #eff6ff;
+      border-left-color: #2563eb;
+    }
+    .row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .row-title { font-size: 13px; font-weight: 600; color: #0f172a; line-height: 1.35; }
+    .row-cmd {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row-foot {
+      margin-top: 9px;
+      padding-top: 7px;
+      border-top: 1px solid #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pkg-row.selected .row-foot { border-top-color: #dbeafe; }
+
+    /* Architectural Status Chips & T1/M2/S3 Probe Matrix */
+    .st-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 2px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .st-dot { width: 5px; height: 5px; display: inline-block; }
+    .st-fail { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; }
+    .st-fail .st-dot { background: #dc2626; }
+    .st-warn { background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; }
+    .st-warn .st-dot { background: #d97706; }
+    .st-ok { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
+    .st-ok .st-dot { background: #059669; }
+
+    .mode-tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+    }
+    .pmatrix {
+      display: inline-flex;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+    .pcell { padding: 1px 5px; border-right: 1px solid #cbd5e1; }
+    .pcell:last-child { border-right: none; }
+    .p-ok { color: #047857; }
+    .p-err { color: #dc2626; background: #fef2f2; font-weight: 700; }
+
+    /* Right Deep Inspector */
+    .inspector {
+      padding: 22px 26px;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .insp-head {
+      padding-bottom: 16px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .insp-meta { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #64748b; }
+    .insp-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #0f172a; margin-top: 3px; }
+    .cmd-strip {
+      margin-top: 10px;
+      padding: 7px 11px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .cmd-strip code { font-size: 11.5px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mini-btn {
+      padding: 3px 8px;
+      font-size: 10px;
+      font-weight: 600;
+      background: #ffffff;
+      color: #1d4ed8;
+      border: 1px solid #93c5fd;
+      border-radius: 2px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .mini-btn:hover { background: #eff6ff; border-color: #2563eb; }
+
+    .sec-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #1d4ed8;
+      margin-bottom: 7px;
+    }
+    .summary-p { font-size: 13.5px; color: #1e293b; line-height: 1.6; }
+
+    .findings-box { border: 1px solid #cbd5e1; }
+    .finding-item {
+      padding: 12px 14px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .finding-item:last-child { border-bottom: none; }
+    .finding-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .sev-badge { padding: 1px 6px; font-size: 10px; font-weight: 700; border-radius: 2px; }
+    .sev-crit { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; }
+    .sev-med { background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; }
+    .finding-body { font-size: 12.5px; color: #334155; margin-top: 5px; line-height: 1.55; }
+    .finding-ev {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed #cbd5e1;
+      word-break: break-all;
+    }
+    .zero-box {
+      padding: 11px 14px;
+      border: 1px solid #6ee7b7;
+      background: #ecfdf5;
+      color: #065f46;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    /* Deep Executive Navy (#0b1528) Guard Lockfile Block */
+    .guard-term {
+      background: #0b1528;
+      border: 1px solid #1e293b;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .guard-bar {
+      padding: 8px 14px;
+      background: #070e1c;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: #93c5fd;
+    }
+    .term-copy {
+      padding: 2px 8px;
+      font-size: 10px;
+      font-weight: 600;
+      background: rgba(37, 99, 235, 0.2);
+      color: #60a5fa;
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      cursor: pointer;
+    }
+    .term-copy:hover { background: rgba(37, 99, 235, 0.35); color: #ffffff; }
+    .guard-term pre {
+      padding: 13px 14px;
+      font-size: 11.5px;
+      color: #e2e8f0;
+      line-height: 1.6;
+      overflow-x: auto;
+    }
+
+    .probe-table { border: 1px solid #cbd5e1; }
+    .probe-tr {
+      padding: 9px 13px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .probe-tr:last-child { border-bottom: none; }
+
+    .tok-meter { width: 100%; height: 5px; background: #e2e8f0; overflow: hidden; margin: 7px 0 10px; }
+    .tok-fill { height: 100%; background: #2563eb; }
+    .tool-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tchip {
+      padding: 2px 7px;
+      font-size: 11px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      border-radius: 2px;
+    }
+    .tchip.risky {
+      border-color: #f59e0b;
+      background: #fffbeb;
+      color: #b45309;
+      font-weight: 600;
+    }
+
+    details.panel-fold {
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+    }
+    details.panel-fold summary {
+      padding: 9px 13px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #0f172a;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+    details.panel-fold summary::-webkit-details-marker { display: none; }
+    .fold-inner {
+      padding: 11px 13px;
+      background: #ffffff;
+      border-top: 1px solid #cbd5e1;
+      font-size: 11px;
+      color: #475569;
+      line-height: 1.75;
+      word-break: break-all;
+    }
+    .run-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 0;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .run-row:last-child { border-bottom: none; }
+
+    .footer-bar {
+      border-top: 1px solid #cbd5e1;
+      background: #f8fafc;
+      padding: 18px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: #64748b;
+    }
+    .footer-links { display: flex; gap: 18px; }
+    .footer-links a:hover { color: #0f172a; }
+
+    @media (max-width: 960px) {
+      .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+      .kpi-cell { border-bottom: 1px solid #e2e8f0; }
+      .console-split { grid-template-columns: 1fr; }
+      .ledger-list { border-right: none; border-bottom: 1px solid #cbd5e1; max-height: 440px; }
+      .hide-sm { display: none; }
+    }
+  </style>
 </head>
-<body class="bg-[var(--background,#0b0f19)] text-[var(--foreground,#f1f5f9)] antialiased p-4 sm:p-6 m-0">
-  <div class="max-w-7xl mx-auto space-y-5">
+<body>
 
-    <!-- Top Bar -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border,#1e293b)]">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold border border-[var(--border,#334155)] bg-[var(--card,#111827)] text-[var(--primary,#38bdf8)]">AgentCert Registry DB</span>
-          <span id="db-meta" class="text-xs text-[var(--muted-foreground,#94a3b8)] font-mono">Loading SQLite ledger…</span>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-lockup">
+        <a href="/" class="brand-link">
+          __DEVSENTRY_LOGO__
+          <span>DevSentry</span>
+        </a>
+      </div>
+
+      <div class="nav-right">
+        <a href="/" class="hide-sm">Overview</a>
+        <a href="/platform/" class="hide-sm">DevSentry Core</a>
+        <a href="/agentcert/" class="active">AgentCert Registry</a>
+        <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener" class="hide-sm">GitHub</a>
+        <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="rail">
+    <div id="kpi-strip" class="kpi-strip"></div>
+
+    <div class="control-rail">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:8px;padding-right:10px;border-right:1px solid #e2e8f0;">
+          __AGENTCERT_LOGO__
+          <span class="mono" style="font-size:11.5px;font-weight:700;color:#0f172a;letter-spacing:0.03em;">AGENTCERT</span>
         </div>
-        <h1 class="text-lg sm:text-xl font-bold tracking-tight">Live MCP &amp; AI Agent Crash-Test Registry</h1>
-        <p class="text-xs text-[var(--muted-foreground,#94a3b8)]">Backed by append-only SQLite (<code class="font-mono">products/agentcert/data/registry.db</code>). Every <code class="font-mono">agentcert verify --record</code> run updates this UI automatically.</p>
+        <div id="filter-tabs" class="filter-tabs mono"></div>
       </div>
-      <div class="flex items-center gap-2">
-        <input id="search-box" type="search" placeholder="Search package, tool, finding…" class="px-3 py-1.5 rounded-lg text-xs bg-[var(--card,#111827)] border border-[var(--border,#334155)] text-[var(--foreground,#f1f5f9)] focus:outline-none" />
-        <button id="refresh-btn" onclick="reloadLive()" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border,#334155)] bg-[var(--card,#111827)] hover:opacity-80">↻ Refresh DB</button>
+      <div class="search-controls">
+        <span id="db-meta" class="legend mono hide-sm"></span>
+        <span class="legend mono hide-sm">· T1=TRANSPORT · M2=MANIFEST · S3=SECRET-TRAP</span>
+        <input id="search-box" class="search-box" type="search" placeholder="Filter package, SHA-256, tool, CWE..." />
+        <button class="ftab mono" onclick="reloadLive()">SYNC</button>
       </div>
     </div>
 
-    <!-- KPI Strip -->
-    <div id="kpi-strip" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
-
-    <!-- Filter Tabs -->
-    <div class="flex items-center justify-between gap-2 flex-wrap">
-      <div id="filter-tabs" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1"></div>
-      <span id="last-sync" class="text-xs text-[var(--muted-foreground,#94a3b8)]"></span>
+    <div class="console-split">
+      <div id="target-list" class="ledger-list scroll-thin"></div>
+      <div id="detail-pane" class="inspector"></div>
     </div>
 
-    <!-- Master Detail -->
-    <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-      <div id="target-list" class="md:col-span-5 space-y-2"></div>
-      <div id="detail-pane" class="md:col-span-7 rounded-xl bg-[var(--card,#111827)] border border-[var(--border,#1e293b)] p-4 sm:p-5 space-y-4"></div>
-    </div>
-
+    <footer class="footer-bar mono">
+      <span>DEVSENTRY AI · ZERO-EGRESS AGENTIC &amp; DEVSECOPS SECURITY</span>
+      <div class="footer-links">
+        <a href="/">OVERVIEW</a>
+        <a href="/platform/">DEVSENTRY CORE</a>
+        <a href="/registry.json">REGISTRY.JSON</a>
+        <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GITHUB</a>
+        <a href="mailto:hi@devsentry.ai">HI@DEVSENTRY.AI</a>
+      </div>
+    </footer>
   </div>
 
   <script>
     let STATE = __INITIAL_PAYLOAD__;
     let activeFilter = "all";
     let searchQuery = "";
-    let selectedSlug = (STATE.targets && STATE.targets[0]) ? STATE.targets[0].slug : null;
+    const hashSlug = (window.location.hash || "").replace(/^#/, "").trim();
+    let selectedSlug = hashSlug || ((STATE.targets && STATE.targets[0]) ? STATE.targets[0].slug : "");
 
     function esc(s) {
-      return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
     }
 
+    window.copyText = function(btn, encoded) {
+      const text = decodeURIComponent(encoded);
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.innerHTML;
+        btn.textContent = "COPIED";
+        setTimeout(() => { btn.innerHTML = orig; }, 1300);
+      });
+    };
+
     async function reloadLive() {
-      const urls = window.location.protocol.startsWith("http")
-        ? ["/api/registry", "http://127.0.0.1:8787/api/registry"]
-        : ["http://127.0.0.1:8787/api/registry"];
+      const urls = window.location.protocol.startsWith("http") ? ["/api/registry"] : [];
       for (const u of urls) {
         try {
           const res = await fetch(u, { cache: "no-store" });
@@ -86,71 +574,73 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       renderAll();
     }
 
-    function badgeHtml(t) {
-      if (t.category === "fail") return `<span class="px-2 py-0.5 rounded text-xs font-bold border border-[var(--error,#f43f5e)] text-[var(--error,#f43f5e)]">FAIL</span>`;
-      if (t.category === "warn") return `<span class="px-2 py-0.5 rounded text-xs font-semibold border border-[var(--warning,#f59e0b)] text-[var(--warning,#f59e0b)]">PASS · ${t.findings.length} ADV</span>`;
-      return `<span class="px-2 py-0.5 rounded text-xs font-semibold border border-[var(--success,#10b981)] text-[var(--success,#10b981)]">CLEAN PASS</span>`;
+    function statusChip(t) {
+      if (t.category === "fail") {
+        return `<span class="mono st-chip st-fail"><span class="st-dot"></span>FAIL</span>`;
+      }
+      if (t.category === "warn") {
+        return `<span class="mono st-chip st-warn"><span class="st-dot"></span>ADVISORY (${t.findings.length})</span>`;
+      }
+      return `<span class="mono st-chip st-ok"><span class="st-dot"></span>VERIFIED</span>`;
+    }
+
+    function probeMiniMatrix(probes) {
+      const map = {};
+      (probes || []).forEach(p => { map[p.probe_id] = p.status; });
+      const cols = [
+        ["T1", map["MCP-TRANSPORT-01"]],
+        ["M2", map["MCP-MANIFEST-02"]],
+        ["S3", map["TRACE-SECRET-03"]],
+      ];
+      return `<span class="mono pmatrix">` + cols.map(([lbl, st]) => {
+        const ok = st === "PASS";
+        return `<span class="pcell ${ok ? 'p-ok' : 'p-err'}">${lbl}:${ok ? 'OK' : 'ERR'}</span>`;
+      }).join("") + `</span>`;
     }
 
     function sevBadge(sev) {
-      if (sev === "CRITICAL" || sev === "HIGH") {
-        return `<span class="px-1.5 py-0.5 rounded text-xs font-bold border border-[var(--error,#f43f5e)] text-[var(--error,#f43f5e)]">${esc(sev)}</span>`;
-      }
-      return `<span class="px-1.5 py-0.5 rounded text-xs font-semibold border border-[var(--warning,#f59e0b)] text-[var(--warning,#f59e0b)]">${esc(sev)}</span>`;
+      const cls = (sev === "CRITICAL" || sev === "HIGH") ? "sev-crit" : "sev-med";
+      return `<span class="mono sev-badge ${cls}">${esc(sev)}</span>`;
     }
 
     function renderKpis() {
       const k = STATE.kpis || {};
-      document.getElementById("db-meta").textContent = `${k.total_scan_runs || 0} scan runs · ${k.total_snapshots || 0} manifest snapshots in SQLite`;
-      document.getElementById("last-sync").textContent = `Updated: ${(STATE.generated_at || "").slice(0, 19).replace("T", " ")} UTC`;
-      document.getElementById("kpi-strip").innerHTML = `
-        <div class="p-3.5 rounded-lg bg-[var(--card,#111827)] border border-[var(--border,#1e293b)]">
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">Audited Targets</div>
-          <div class="text-xl font-bold tabular-nums mt-1">${k.total_targets || 0}</div>
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-0.5">${k.total_scan_runs || 0} longitudinal runs</div>
+      const metaEl = document.getElementById("db-meta");
+      if (metaEl) {
+        metaEl.textContent = `${k.total_targets || 0} PACKAGES · ${k.total_scan_runs || 0} RUNS · UPDATED ${(STATE.generated_at || "").slice(0, 10)}`;
+      }
+
+      const cells = [
+        ["01 // AUDITED PACKAGES", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
+        ["02 // HARD FAILURES", k.hard_fails || 0, "CRITICAL / HIGH blockers", "c-red"],
+        ["03 // SURFACE ADVISORIES", k.advisory_targets || 0, "Exec agency / SSRF scope", "c-amber"],
+        ["04 // VERIFIED CLEAN", k.clean_passes || 0, "0 findings across 3 probes", "c-green"],
+        ["05 // SECRET LEAKS CAUGHT", k.telemetry_secret_leaks || 0, "127.0.0.1 OTLP + error trap", k.telemetry_secret_leaks ? "c-red" : "c-green"],
+      ];
+      document.getElementById("kpi-strip").innerHTML = cells.map(([label, val, sub, cls]) => `
+        <div class="kpi-cell">
+          <div class="mono kpi-idx">${label}</div>
+          <div class="mono kpi-val ${cls}">${val}</div>
+          <div class="kpi-sub">${sub}</div>
         </div>
-        <div class="p-3.5 rounded-lg bg-[var(--card,#111827)] border border-[var(--border,#1e293b)]">
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">Hard Failures</div>
-          <div class="text-xl font-bold tabular-nums mt-1 text-[var(--error,#f43f5e)]">${k.hard_fails || 0}</div>
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-0.5">CRITICAL / HIGH</div>
-        </div>
-        <div class="p-3.5 rounded-lg bg-[var(--card,#111827)] border border-[var(--border,#1e293b)]">
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">With Advisories</div>
-          <div class="text-xl font-bold tabular-nums mt-1 text-[var(--warning,#f59e0b)]">${k.advisory_targets || 0}</div>
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-0.5">Agency / SSRF scoping</div>
-        </div>
-        <div class="p-3.5 rounded-lg bg-[var(--card,#111827)] border border-[var(--border,#1e293b)]">
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">Clean Passes</div>
-          <div class="text-xl font-bold tabular-nums mt-1 text-[var(--success,#10b981)]">${k.clean_passes || 0}</div>
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-0.5">0 findings across 3 probes</div>
-        </div>
-        <div class="p-3.5 rounded-lg bg-[var(--card,#111827)] border border-[var(--border,#1e293b)] col-span-2 sm:col-span-1">
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">Trace Secret Leaks</div>
-          <div class="text-xl font-bold tabular-nums mt-1 ${k.telemetry_secret_leaks ? 'text-[var(--error,#f43f5e)]' : 'text-[var(--success,#10b981)]'}">${k.telemetry_secret_leaks || 0}</div>
-          <div class="text-xs text-[var(--muted-foreground,#94a3b8)] mt-0.5">127.0.0.1 OTLP trap</div>
-        </div>
-      `;
+      `).join("");
 
       const tabs = [
-        ["all", `All (${k.total_targets || 0})`],
-        ["fail", `Hard Fail (${k.hard_fails || 0})`],
-        ["warn", `Advisories (${k.advisory_targets || 0})`],
-        ["clean", `Clean Pass (${k.clean_passes || 0})`],
+        ["all", `ALL [${k.total_targets || 0}]`],
+        ["fail", `FAILURES [${k.hard_fails || 0}]`],
+        ["warn", `ADVISORIES [${k.advisory_targets || 0}]`],
+        ["clean", `VERIFIED [${k.clean_passes || 0}]`],
       ];
-      document.getElementById("filter-tabs").innerHTML = tabs.map(([id, label]) => {
-        const on = activeFilter === id;
-        const cls = on
-          ? "px-3 py-1.5 rounded-md text-xs font-medium border border-[var(--primary,#38bdf8)] bg-[var(--primary,#38bdf8)] text-[var(--primary-foreground,#0b0f19)]"
-          : "px-3 py-1.5 rounded-md text-xs font-medium border border-[var(--border,#334155)] bg-[var(--card,#111827)] text-[var(--foreground,#f1f5f9)]";
-        return `<button onclick="setFilter('${id}')" class="${cls}">${label}</button>`;
-      }).join("");
+      document.getElementById("filter-tabs").innerHTML = tabs.map(([id, label]) => `
+        <button onclick="setFilter('${id}')" class="ftab mono ${activeFilter === id ? 'active' : ''}">${label}</button>
+      `).join("");
     }
 
     function filteredTargets() {
       return (STATE.targets || []).filter(t => {
         if (activeFilter !== "all" && t.category !== activeFilter) return false;
         if (!searchQuery) return true;
-        const hay = `${t.name} ${t.pkg} ${t.domain} ${t.plainEnglish} ${(t.tools || []).join(" ")} ${(t.findings || []).map(f => f.code + " " + f.message).join(" ")}`.toLowerCase();
+        const hay = `${t.name} ${t.pkg} ${t.domain} ${t.manifestHash} ${t.plainEnglish} ${(t.tools || []).join(" ")} ${(t.findings || []).map(f => f.code + " " + f.message).join(" ")}`.toLowerCase();
         return hay.includes(searchQuery.toLowerCase());
       });
     }
@@ -162,60 +652,51 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       }
       const listEl = document.getElementById("target-list");
       if (visible.length === 0) {
-        listEl.innerHTML = `<div class="p-4 rounded-xl bg-[var(--card,#111827)] border border-[var(--border,#1e293b)] text-xs text-[var(--muted-foreground,#94a3b8)]">No matching targets in registry.db.</div>`;
-        document.getElementById("detail-pane").innerHTML = `<div class="text-xs text-[var(--muted-foreground,#94a3b8)]">Select or scan a target to inspect details.</div>`;
+        listEl.innerHTML = `<div class="mono" style="padding:24px;font-size:12px;color:#64748b;">NO MATCHING PACKAGES IN REGISTRY.</div>`;
+        document.getElementById("detail-pane").innerHTML = `<div class="mono" style="font-size:12px;color:#64748b;">SELECT A PACKAGE TO INSPECT TELEMETRY.</div>`;
         return;
       }
 
       listEl.innerHTML = visible.map(t => {
-        const isSel = t.slug === selectedSlug;
-        const bCls = isSel ? "border-[var(--primary,#38bdf8)] ring-1 ring-[var(--primary,#38bdf8)]" : "border-[var(--border,#1e293b)]";
+        const transportTag = String(t.mode || "").includes("HTTP") ? "HTTP" : "STDIO";
         return `
-          <button onclick="selectSlug('${esc(t.slug)}')" class="w-full text-left p-3.5 rounded-xl bg-[var(--card,#111827)] border ${bCls} transition-all space-y-1.5 block">
-            <div class="flex items-start justify-between gap-2">
-              <div class="font-semibold text-sm leading-snug">${esc(t.name)}</div>
-              ${badgeHtml(t)}
+          <button onclick="selectSlug('${esc(t.slug)}')" class="pkg-row ${t.slug === selectedSlug ? 'selected' : ''}">
+            <div class="row-top">
+              <div class="row-title">${esc(t.name)}</div>
+              ${statusChip(t)}
             </div>
-            <div class="text-xs font-mono text-[var(--muted-foreground,#94a3b8)] truncate">${esc(t.pkg)}</div>
-            <div class="flex items-center justify-between text-xs text-[var(--muted-foreground,#94a3b8)] pt-1 border-t border-[var(--border,#1e293b)]">
-              <span>${esc(t.stars || t.mode)} · ${t.totalScans} scan(s)</span>
-              <span class="tabular-nums">${t.toolCount} tools · ~${Number(t.tokenTax).toLocaleString()} tok</span>
+            <div class="mono row-cmd">${esc(t.pkg)}</div>
+            <div class="row-foot">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="mono mode-tag">${transportTag}</span>
+                ${probeMiniMatrix(t.probes)}
+              </div>
+              <span class="mono" style="font-size:11px;color:#475569;">${t.toolCount} tools · ${Number(t.tokenTax).toLocaleString()} tok</span>
             </div>
           </button>
         `;
       }).join("");
 
       const t = visible.find(x => x.slug === selectedSlug) || visible[0];
-      const pctTax = Math.min(100, Math.round(((t.tokenTax || 0) / 8000) * 100));
+      const pctTax = Math.min(100, Math.max(2, Math.round(((t.tokenTax || 0) / 45500) * 100)));
       const sig = (t.receipt && t.receipt.signatures) || {};
       const prov = (t.receipt && t.receipt.ci_provenance) || {};
 
       const findingsHtml = (t.findings || []).length === 0
-        ? `<div class="p-3 rounded-lg border border-[var(--border,#1e293b)] text-xs text-[var(--success,#10b981)] font-medium">Zero CRITICAL, HIGH, or MEDIUM findings across all Tier-1 probes.</div>`
-        : `<div class="space-y-2">${t.findings.map(f => `
-            <div class="p-3 rounded-lg border border-[var(--border,#1e293b)] bg-[var(--background,#0b0f19)] space-y-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                ${sevBadge(f.severity)}
-                <span class="text-xs font-mono font-semibold">${esc(f.code)}</span>
-                <span class="text-xs text-[var(--muted-foreground,#94a3b8)]">(${esc(f.probe_id)})</span>
+        ? `<div class="mono zero-box">0 CRITICAL, HIGH, OR MEDIUM FINDINGS ACROSS TIER-1 PROBES.</div>`
+        : `<div class="findings-box">${t.findings.map(f => `
+            <div class="finding-item">
+              <div class="finding-hdr">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${sevBadge(f.severity)}
+                  <span class="mono" style="font-size:12px;font-weight:700;color:#0f172a;">${esc(f.code)}</span>
+                </div>
+                <span class="mono" style="font-size:11px;color:#64748b;">${esc(f.probe_id)}</span>
               </div>
-              <p class="text-xs leading-relaxed">${esc(f.message)}</p>
-              ${f.evidence ? `<div class="text-xs font-mono text-[var(--muted-foreground,#94a3b8)]">Evidence: ${esc(f.evidence)}</div>` : ""}
+              <div class="finding-body">${esc(f.message)}</div>
+              ${f.evidence ? `<div class="mono finding-ev">EVIDENCE: ${esc(f.evidence)}</div>` : ""}
             </div>
           `).join("")}</div>`;
-
-      const probesHtml = (t.probes || []).map(p => {
-        const pOk = p.status === "PASS";
-        const statusEl = pOk
-          ? `<span class="text-[var(--success,#10b981)] font-bold">✓ PASS (${p.duration_ms}ms)</span>`
-          : `<span class="text-[var(--error,#f43f5e)] font-bold">✕ ${esc(p.status)} (${p.duration_ms}ms)</span>`;
-        return `
-          <div class="p-2.5 rounded-lg border border-[var(--border,#1e293b)] bg-[var(--background,#0b0f19)] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-            <div class="text-xs font-semibold">${esc(p.probe_id)} — ${esc(p.name)}</div>
-            <div class="text-xs whitespace-nowrap">${statusEl}</div>
-          </div>
-        `;
-      }).join("");
 
       const riskySet = new Set();
       const execTools = [];
@@ -240,93 +721,111 @@ _UI_TEMPLATE = """<!DOCTYPE html>
               }
             }
           }, null, 2)
-        : `# Vendor HTTP Remediation Required before production deployment:\n# 1. Require Bearer/OAuth auth (return HTTP 401 WWW-Authenticate on unauthenticated requests)\n# 2. Reject untrusted Origin headers with HTTP 403 per MCP Streamable-HTTP spec\nagentcert verify --url ${t.pkg} --domain ${t.domain}`;
+        : `# HTTP Transport Remediation Policy:\n# 1. Enforce Bearer/OAuth authentication (return HTTP 401 WWW-Authenticate on unauthenticated requests)\n# 2. Reject untrusted Origin headers with HTTP 403 Forbidden per MCP Streamable-HTTP specification\nagentcert verify --url ${t.pkg} --domain ${t.domain}`;
 
-      const toolsHtml = (t.tools || []).map(tn => {
-        const r = riskySet.has(tn);
-        const cls = r ? "border-[var(--warning,#f59e0b)] text-[var(--warning,#f59e0b)] font-semibold" : "border-[var(--border,#334155)] text-[var(--muted-foreground,#94a3b8)]";
-        return `<span class="px-2 py-0.5 rounded text-xs font-mono border ${cls}">${esc(tn)}${r ? " ⚠" : ""}</span>`;
-      }).join("") || `<span class="text-xs text-[var(--muted-foreground,#94a3b8)]">No tools returned</span>`;
+      const probesHtml = (t.probes || []).map(p => {
+        const pOk = p.status === "PASS";
+        const badge = pOk
+          ? `<span class="mono c-green" style="font-weight:700;font-size:11px;">PASS · ${p.duration_ms}ms</span>`
+          : `<span class="mono c-red" style="font-weight:700;font-size:11px;">FAIL · ${p.duration_ms}ms</span>`;
+        return `
+          <div class="probe-tr">
+            <div><span class="mono" style="font-weight:700;color:#1d4ed8;margin-right:8px;">${esc(p.probe_id)}</span><span style="color:#334155;">${esc(p.name)}</span></div>
+            <div style="white-space:nowrap;">${badge}</div>
+          </div>
+        `;
+      }).join("");
+
+      const toolsHtml = (t.tools || []).map(tn => `
+        <span class="mono tchip ${riskySet.has(tn) ? 'risky' : ''}">${esc(tn)}</span>
+      `).join("") || `<span class="mono" style="font-size:11.5px;color:#64748b;">0 unauthenticated tools exposed</span>`;
 
       const historyHtml = (t.history || []).map(h => `
-        <div class="flex items-center justify-between text-xs font-mono py-1 border-b border-[var(--border,#1e293b)] last:border-b-0">
-          <span>#${h.id} · ${esc((h.scanned_at || "").slice(0, 19).replace("T", " "))}</span>
-          <span>${h.verdict === "PASS" ? "✓ PASS" : "✕ FAIL"} · hash:${esc((h.manifest_sha256 || "").slice(0, 10))}… ${h.drift_detected ? "⚠ DRIFT" : ""}</span>
+        <div class="mono run-row">
+          <span style="color:#475569;">RUN #${h.id} · ${esc((h.scanned_at || "").slice(0, 19).replace("T", " "))}Z</span>
+          <span>${h.verdict === "PASS" ? '<strong class="c-green">PASS</strong>' : '<strong class="c-red">FAIL</strong>'} · sha256:${esc((h.manifest_sha256 || "").slice(0, 12))} ${h.drift_detected ? '<strong class="c-amber">[DRIFT]</strong>' : ""}</span>
         </div>
       `).join("");
 
       document.getElementById("detail-pane").innerHTML = `
-        <div class="flex items-start justify-between gap-3 pb-3 border-b border-[var(--border,#1e293b)]">
-          <div class="min-w-0">
-            <div class="text-xs text-[var(--muted-foreground,#94a3b8)]">${esc(t.mode)} · ${esc(t.stars)} · First seen ${esc((t.firstSeenAt || "").slice(0, 10))}</div>
-            <h2 class="text-base sm:text-lg font-bold mt-0.5">${esc(t.name)}</h2>
-            <code class="text-xs font-mono text-[var(--muted-foreground,#94a3b8)] break-all">${esc(t.pkg)}</code>
+        <div class="insp-head">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="mono insp-meta">${esc(t.mode)} · ${esc(t.stars)} · FIRST SEEN ${esc((t.firstSeenAt || "").slice(0, 10))}</div>
+              <h2 class="insp-title">${esc(t.name)}</h2>
+            </div>
+            ${statusChip(t)}
           </div>
-          ${badgeHtml(t)}
+          <div class="cmd-strip">
+            <code class="mono">${esc(t.pkg)}</code>
+            <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(t.pkg)}')">COPY CMD</button>
+          </div>
         </div>
 
-        <div class="p-3.5 rounded-lg bg-[var(--background,#0b0f19)] border border-[var(--border,#1e293b)] space-y-1.5">
-          <div class="text-xs font-bold uppercase tracking-wider text-[var(--primary,#38bdf8)]">Plain-English Takeaway</div>
-          <p class="text-xs sm:text-sm leading-relaxed">${esc(t.plainEnglish)}</p>
+        <div>
+          <div class="mono sec-tag">[ 01 // ASSESSMENT SUMMARY ]</div>
+          <p class="summary-p">${esc(t.plainEnglish)}</p>
         </div>
 
-        <div class="space-y-2">
-          <div class="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground,#94a3b8)]">Findings (${(t.findings || []).length})</div>
+        <div>
+          <div class="mono sec-tag">[ 02 // SECURITY FINDINGS (${(t.findings || []).length}) ]</div>
           ${findingsHtml}
         </div>
 
-        <div class="p-3.5 rounded-lg bg-[var(--background,#0b0f19)] border border-[var(--border,#1e293b)] space-y-2">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="text-xs font-bold uppercase tracking-wider text-[var(--success,#10b981)]">🛡️ Active Fix &amp; Lockfile Enforcement (agentcert guard)</div>
-            <span class="text-xs text-[var(--muted-foreground,#94a3b8)]">Pins SHA-256 · Strips exec tools · Blocks 169.254.169.254 / RFC1918 SSRF</span>
+        <div class="guard-term">
+          <div class="mono guard-bar">
+            <span>[ 03 // RUNTIME ENFORCEMENT POLICY — AGENTCERT GUARD ]</span>
+            <button class="mono term-copy" onclick="copyText(this, '${encodeURIComponent(mcpJsonSnippet)}')">COPY POLICY</button>
           </div>
-          <pre class="text-xs font-mono overflow-x-auto p-2.5 rounded bg-[var(--card,#111827)] border border-[var(--border,#1e293b)] leading-relaxed">${esc(mcpJsonSnippet)}</pre>
+          <pre class="mono">${esc(mcpJsonSnippet)}</pre>
         </div>
 
-        <div class="space-y-2">
-          <div class="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground,#94a3b8)]">Probe Breakdown</div>
-          <div class="space-y-1.5">${probesHtml}</div>
+        <div>
+          <div class="mono sec-tag">[ 04 // PROBE TELEMETRY ]</div>
+          <div class="probe-table">${probesHtml}</div>
         </div>
 
-        <div class="space-y-2">
-          <div class="flex items-center justify-between text-xs">
-            <span class="font-bold uppercase tracking-wider text-[var(--muted-foreground,#94a3b8)]">Pinned Tool Manifest (${t.toolCount} tools)</span>
-            <span class="font-mono tabular-nums">~${Number(t.tokenTax).toLocaleString()} context tokens</span>
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <span class="mono sec-tag" style="margin-bottom:0;">[ 05 // PINNED TOOL SCHEMA (${t.toolCount} TOOLS) ]</span>
+            <span class="mono" style="font-size:11.5px;font-weight:600;color:#334155;">~${Number(t.tokenTax).toLocaleString()} CONTEXT TOKENS</span>
           </div>
-          <div class="w-full h-2 rounded-full bg-[var(--background,#0b0f19)] border border-[var(--border,#1e293b)] overflow-hidden">
-            <div class="h-full bg-[var(--primary,#38bdf8)]" style="width:${pctTax}%"></div>
-          </div>
-          <div class="flex flex-wrap gap-1.5 pt-1">${toolsHtml}</div>
+          <div class="tok-meter"><div class="tok-fill" style="width:${pctTax}%"></div></div>
+          <div class="tool-grid">${toolsHtml}</div>
         </div>
 
-        <details class="rounded-lg border border-[var(--border,#1e293b)] bg-[var(--background,#0b0f19)] p-3">
-          <summary class="text-xs font-semibold cursor-pointer select-none flex items-center justify-between">
-            <span>🕒 Longitudinal Scan &amp; Drift Ledger (${(t.history || []).length} run(s) in SQLite)</span>
-            <span class="font-mono text-xs text-[var(--muted-foreground,#94a3b8)]">${(t.snapshots || []).length} unique schema snapshot(s)</span>
+        <details class="panel-fold" open>
+          <summary class="mono">
+            <span>[ 06 // LONGITUDINAL DRIFT LEDGER (${(t.history || []).length} RUNS) ]</span>
+            <span style="color:#64748b;font-weight:500;">${(t.snapshots || []).length} SNAPSHOT(S)</span>
           </summary>
-          <div class="mt-2.5 pt-2 border-t border-[var(--border,#1e293b)]">${historyHtml}</div>
+          <div class="fold-inner">${historyHtml}</div>
         </details>
 
-        <details class="rounded-lg border border-[var(--border,#1e293b)] bg-[var(--background,#0b0f19)] p-3">
-          <summary class="text-xs font-semibold cursor-pointer select-none flex items-center justify-between">
-            <span>🔐 Signed Cryptographic Receipt (/.well-known/agentcert.json)</span>
-            <span class="font-mono text-xs text-[var(--muted-foreground,#94a3b8)]">SHA-256: ${esc((t.manifestHash || "").slice(0, 14))}…</span>
+        <details class="panel-fold">
+          <summary class="mono">
+            <span>[ 07 // CRYPTOGRAPHIC RECEIPT (/.well-known/agentcert.json) ]</span>
+            <span style="color:#2563eb;font-weight:600;">SHA256:${esc((t.manifestHash || "").slice(0, 12))}</span>
           </summary>
-          <div class="mt-2.5 pt-2 border-t border-[var(--border,#1e293b)] space-y-1 text-xs font-mono break-all">
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Domain:</span> ${esc(t.domain)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Tier:</span> ${esc((t.receipt || {}).receipt_tier)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Manifest SHA-256:</span> ${esc(t.manifestHash)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Payload SHA-256:</span> ${esc(sig.payload_sha256)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Ed25519 PubKey:</span> ${esc(sig.ed25519_public_key_hex)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Ed25519 Signature:</span> ${esc(sig.ed25519_signature_b64)}</div>
-            <div><span class="text-[var(--muted-foreground,#94a3b8)]">Valid Window:</span> ${esc(prov.issued_at)} → ${esc(prov.expires_at)}</div>
+          <div class="fold-inner mono">
+            <div><strong style="color:#0f172a;">SUBJECT_DOMAIN   :</strong> ${esc(t.domain)}</div>
+            <div><strong style="color:#0f172a;">RECEIPT_TIER     :</strong> ${esc((t.receipt || {}).receipt_tier)}</div>
+            <div><strong style="color:#0f172a;">MANIFEST_SHA256  :</strong> ${esc(t.manifestHash)}</div>
+            <div><strong style="color:#0f172a;">PAYLOAD_SHA256   :</strong> ${esc(sig.payload_sha256)}</div>
+            <div><strong style="color:#0f172a;">ED25519_PUBKEY   :</strong> ${esc(sig.ed25519_public_key_hex)}</div>
+            <div><strong style="color:#0f172a;">ED25519_SIGNATURE:</strong> ${esc(sig.ed25519_signature_b64)}</div>
+            <div><strong style="color:#0f172a;">VALIDITY_WINDOW  :</strong> ${esc(prov.issued_at)} -> ${esc(prov.expires_at)}</div>
           </div>
         </details>
       `;
     }
 
     window.setFilter = function(f) { activeFilter = f; renderAll(); };
-    window.selectSlug = function(s) { selectedSlug = s; renderListAndDetail(); };
+    window.selectSlug = function(s) {
+      selectedSlug = s;
+      if (history.replaceState) history.replaceState(null, "", "#" + s);
+      renderListAndDetail();
+    };
     document.getElementById("search-box").addEventListener("input", (e) => {
       searchQuery = e.target.value || "";
       renderListAndDetail();
@@ -338,7 +837,6 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     }
 
     renderAll();
-    reloadLive();
   </script>
 </body>
 </html>
@@ -350,12 +848,13 @@ def render_registry_html(
     db_path: Optional[Path] = None,
     side_pane_mode: bool = False,
 ) -> str:
+    _ = side_pane_mode
     data = payload if payload is not None else fetch_registry_payload(db_path)
-    html = _UI_TEMPLATE.replace("__INITIAL_PAYLOAD__", json.dumps(data))
-    if side_pane_mode:
-        # Strip hex fallbacks inside CSS var() so host theme variables govern light/dark mode cleanly
-        html = re.sub(r"var\((--[a-z0-9-]+),#[0-9a-fA-F]{6}\)", r"var(\1)", html)
-    return html
+    return (
+        _UI_TEMPLATE.replace("__DEVSENTRY_LOGO__", DEVSENTRY_LOGO_SVG)
+        .replace("__AGENTCERT_LOGO__", AGENTCERT_LOGO_SVG)
+        .replace("__INITIAL_PAYLOAD__", json.dumps(data))
+    )
 
 
 def export_static_ui_html(out_path: str, db_path: Optional[Path] = None, side_pane_mode: bool = False) -> Dict[str, Any]:
@@ -392,7 +891,7 @@ def serve_registry_ui(host: str = "127.0.0.1", port: int = 8787, db_path: Option
         def log_message(self, fmt: str, *args: Any) -> None:
             return
 
-    print(f"🌐 AgentCert Live Registry UI serving {resolved_db}")
-    print(f"   Open: http://{host}:{port}")
+    print(f"AgentCert Live Registry Console serving {resolved_db}")
+    print(f"Open: http://{host}:{port}")
     with http.server.ThreadingHTTPServer((host, port), RegistryUIHandler) as httpd:
         httpd.serve_forever()
