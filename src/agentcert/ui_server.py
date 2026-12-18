@@ -716,12 +716,12 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         ? JSON.stringify({
             mcpServers: {
               [t.slug]: {
-                command: "agentcert",
-                args: [...guardArgs, "--", ...rawCmdTokens]
+                command: "uvx",
+                args: ["devsentry-agentcert", ...guardArgs, "--", ...rawCmdTokens]
               }
             }
           }, null, 2)
-        : `# HTTP Transport Remediation Policy:\n# 1. Enforce Bearer/OAuth authentication (return HTTP 401 WWW-Authenticate on unauthenticated requests)\n# 2. Reject untrusted Origin headers with HTTP 403 Forbidden per MCP Streamable-HTTP specification\nagentcert verify --url ${t.pkg} --domain ${t.domain}`;
+        : `# HTTP Transport Remediation Policy:\n# 1. Enforce Bearer/OAuth authentication (return HTTP 401 WWW-Authenticate on unauthenticated requests)\n# 2. Reject untrusted Origin headers with HTTP 403 Forbidden per MCP Streamable-HTTP specification\nuvx devsentry-agentcert verify --url ${t.pkg} --domain ${t.domain}`;
 
       const probesHtml = (t.probes || []).map(p => {
         const pOk = p.status === "PASS";

@@ -26,28 +26,31 @@ Static SOC 2 PDFs and regex linters miss how real MCP servers fail in production
 
 ## Quickstart (30 Seconds)
 
-### 1. Crash-Test Any Local or HTTP MCP Server (`agentcert verify`)
+Install once via `pip install devsentry-agentcert` (exposes the `agentcert` CLI), or run zero-install via `uvx devsentry-agentcert`:
+
+### 1. Crash-Test Any Local or HTTP MCP Server (`verify`)
 ```bash
 # Audit a local stdio MCP package and emit a signed Ed25519 receipt + HTML report
-uvx agentcert verify \
+uvx devsentry-agentcert verify \
   --cmd "npx -y @playwright/mcp@latest" \
   --domain playwright.microsoft.com \
   --out .well-known/agentcert.json \
   --html report.html
 
 # Audit a Streamable-HTTP MCP endpoint (Auth, Origin 403, NeighborJack DNS-Rebinding)
-uvx agentcert verify --url http://127.0.0.1:8931/mcp --domain internal-mcp.company.com
+uvx devsentry-agentcert verify --url http://127.0.0.1:8931/mcp --domain internal-mcp.company.com
 ```
 
 ### 2. Active Runtime Lockfile & SSRF Firewall (`agentcert guard`)
-Drop `agentcert guard` directly into Cursor, Claude Code, or Windsurf (`mcp.json`) to **pin the verified `tools/list` SHA-256 hash, strip dangerous exec/SQL tools, block `169.254.169.254`/RFC1918 SSRF, and redact leaked `*_API_KEY` env secrets**:
+Drop `agentcert guard` (after `pip install devsentry-agentcert`, or via `uvx devsentry-agentcert guard`) directly into Cursor, Claude Code, or Windsurf (`mcp.json`) to **pin the verified `tools/list` SHA-256 hash, strip dangerous exec/SQL tools, block `169.254.169.254`/RFC1918 SSRF, and redact leaked `*_API_KEY` env secrets**:
 
 ```json
 {
   "mcpServers": {
     "playwright-locked": {
-      "command": "agentcert",
+      "command": "uvx",
       "args": [
+        "devsentry-agentcert",
         "guard",
         "--pin-sha256", "a959fc2f77002675",
         "--deny-tools", "browser_run_code_unsafe,browser_evaluate",
@@ -59,14 +62,14 @@ Drop `agentcert guard` directly into Cursor, Claude Code, or Windsurf (`mcp.json
 }
 ```
 
-### 3. Verify a Vendor Receipt & Check Live Schema Drift (`agentcert inspect`)
+### 3. Verify a Vendor Receipt & Check Live Schema Drift (`inspect`)
 ```bash
-uvx agentcert inspect .well-known/agentcert.json --live-cmd "npx -y @upstash/context7-mcp@latest"
+uvx devsentry-agentcert inspect .well-known/agentcert.json --live-cmd "npx -y @upstash/context7-mcp@latest"
 ```
 
-### 4. Launch the Live Local SQLite Trust Registry UI (`agentcert serve`)
+### 4. Launch the Live Local SQLite Trust Registry UI (`serve`)
 ```bash
-uvx agentcert serve --port 8787
+uvx devsentry-agentcert serve --port 8787
 ```
 
 ---
