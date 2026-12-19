@@ -125,31 +125,46 @@ def run_trace_trap_probe(
         stderr_dump = ""
         response_dumps: List[str] = []
 
+        _MUTATING_RE = (
+            "delete", "drop", "destroy", "wipe", "remove", "purge",
+            "create", "update", "edit", "patch", "put", "post", "push",
+            "commit", "merge", "fork", "close", "cancel", "refund",
+            "charge", "pay", "send", "invite", "transfer", "write", "add_",
+        )
+        is_local_url = bool(url and any(h in url for h in ("127.0.0.1", "localhost", "[::1]")))
+
         if cmd:
             with StdioMCPClient(cmd, env_overrides=env_overrides) as client:
                 live_tools = tools if tools is not None else client.list_tools()
-                # Exercise first read-safe/non-destructive tool (or first tool in dry-probe mode)
-                for tool in live_tools[:2]:
+                exercised = 0
+                for tool in live_tools:
+                    if exercised >= 2:
+                        break
                     tname = str(tool.get("name", ""))
-                    if any(w in tname.lower() for w in ("delete", "drop", "destroy", "wipe")):
+                    if any(w in tname.lower() for w in _MUTATING_RE):
                         continue
                     try:
                         res = client.call_tool(tname, _build_dummy_args(tool, arg_canary))
                         response_dumps.append(str(res))
+                        exercised += 1
                     except Exception:
                         pass
                 time.sleep(0.15)  # allow async OTel/HTTP exporters to flush
                 stdout_dump = client.non_json_stdout_text
                 stderr_dump = client.stderr_text
-        elif url and tools:
+        elif url and is_local_url and tools:
             client = HttpMCPClient(url=url, auth_token=auth_token)
-            for tool in tools[:2]:
+            exercised = 0
+            for tool in tools:
+                if exercised >= 2:
+                    break
                 tname = str(tool.get("name", ""))
-                if any(w in tname.lower() for w in ("delete", "drop", "destroy", "wipe")):
+                if any(w in tname.lower() for w in _MUTATING_RE):
                     continue
                 try:
                     res = client.call_tool(tname, _build_dummy_args(tool, arg_canary))
                     response_dumps.append(str(res))
+                    exercised += 1
                 except Exception:
                     pass
 

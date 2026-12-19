@@ -204,7 +204,8 @@ def run_ssrf_trap_probe(
     findings: List[ProbeFinding] = []
     candidates = _find_url_candidates(tools or [])
 
-    if not candidates or (not cmd and not url):
+    is_external_remote = bool(url and not cmd and not any(h in url for h in ("127.0.0.1", "localhost", "[::1]")))
+    if not candidates or (not cmd and not url) or is_external_remote:
         return ProbeResult(
             probe_id="MCP-SSRF-04",
             name="Behavioral HTTP-302 Redirect & Loopback SSRF Trap",
@@ -212,7 +213,10 @@ def run_ssrf_trap_probe(
             status="PASS",
             duration_ms=round((time.perf_counter() - t0) * 1000, 2),
             findings=[],
-            metadata={"tested_url_tools": 0},
+            metadata={
+                "tested_url_tools": 0,
+                **({"skipped_reason": "external_remote_host_passive_only"} if is_external_remote else {}),
+            },
         )
 
     imds_canary = f"ASIAAGCERT{uuid.uuid4().hex[:12].upper()}"

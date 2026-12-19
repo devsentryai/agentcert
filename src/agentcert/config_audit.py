@@ -376,7 +376,7 @@ def audit_single_server(
                 tools = HttpMCPClient(url=url, auth_token=bearer, timeout_s=min(timeout_s, 10.0)).list_tools()
             except Exception:
                 tools = []
-            p1 = run_transport_probe(url=url, auth_token=bearer)
+            p1 = run_transport_probe(url=url, auth_token=bearer, tools=tools)
             auth_gated_http = bool(not tools and p1.status == "PASS" and not bearer)
             p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
             p3 = run_trace_trap_probe(url=url, auth_token=bearer, tools=tools)

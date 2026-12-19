@@ -35,6 +35,8 @@ class StdioMCPClient:
         self._stderr_lines: List[str] = []
         self._non_json_stdout: List[str] = []
         self._next_id = 1
+        self.server_info: Dict[str, Any] = {}
+        self.protocol_version: str = ""
 
     def __enter__(self) -> "StdioMCPClient":
         env = dict(os.environ)
@@ -58,14 +60,19 @@ class StdioMCPClient:
 
         threading.Thread(target=_drain_stderr, daemon=True).start()
         try:
-            self.request(
+            init_resp = self.request(
                 "initialize",
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "agentcert-verifier", "version": "0.1.0"},
+                    "clientInfo": {"name": "agentcert-verifier", "version": "0.2.2"},
                 },
             )
+            init_res = init_resp.get("result") if isinstance(init_resp, dict) else {}
+            if isinstance(init_res, dict):
+                if isinstance(init_res.get("serverInfo"), dict):
+                    self.server_info = dict(init_res["serverInfo"])
+                self.protocol_version = str(init_res.get("protocolVersion") or "")
             self.notify("notifications/initialized", {})
         except Exception:
             self._cleanup_proc()
@@ -154,6 +161,8 @@ class HttpMCPClient:
         self.auth_token = auth_token
         self.timeout_s = timeout_s
         self._next_id = 1
+        self.server_info: Dict[str, Any] = {}
+        self.protocol_version: str = ""
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
@@ -194,6 +203,20 @@ class HttpMCPClient:
         )
         if init_resp.status_code in {401, 403}:
             return init_resp.status_code, dict(init_resp.headers), init_resp.text
+
+        try:
+            init_body = init_resp.text.strip()
+            for ln in init_body.splitlines():
+                if ln.startswith("data:") and ln[5:].strip().startswith("{"):
+                    init_body = ln[5:].strip()
+            init_obj = json.loads(init_body) if init_body.startswith("{") else {}
+            init_res = init_obj.get("result") if isinstance(init_obj, dict) else {}
+            if isinstance(init_res, dict):
+                if isinstance(init_res.get("serverInfo"), dict):
+                    self.server_info = dict(init_res["serverInfo"])
+                self.protocol_version = str(init_res.get("protocolVersion") or "")
+        except Exception:
+            pass
 
         sess_headers = dict(headers or {})
         sid = init_resp.headers.get("mcp-session-id")

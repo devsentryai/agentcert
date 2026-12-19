@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import sys
@@ -21,8 +22,9 @@ from agentcert.config_audit import (
 )
 from agentcert.db import DEFAULT_DB_PATH, record_scan_to_db
 from agentcert.guard import GuardPolicy, run_stdio_guard_proxy
-from agentcert.models import AgentCertReceipt, ProbeResult
+from agentcert.models import AgentCertReceipt, ProbeFinding, ProbeResult
 from agentcert.probes.arg_injection import run_arg_injection_probe
+from agentcert.probes.auth_session import redact_text, run_auth_session_probe, scrub_probe_results
 from agentcert.probes.fs_sandbox import run_fs_sandbox_probe
 from agentcert.probes.manifest import run_manifest_probe
 from agentcert.probes.ssrf_trap import run_ssrf_trap_probe
@@ -47,6 +49,8 @@ def execute_verification(
     repo_visibility: str = "local",
     out_path: Optional[str] = None,
     env_overrides: Optional[Dict[str, str]] = None,
+    redact_secrets: Optional[List[str]] = None,
+    server_version_override: str = "",
     record_slug: Optional[str] = None,
     record_name: Optional[str] = None,
     record_stars: str = "",
@@ -55,26 +59,56 @@ def execute_verification(
     if not cmd and not url:
         raise ValueError("Provide either --cmd '<stdio command>' or --url '<http mcp endpoint>'.")
 
-    # 1. Fetch live tool manifest
+    all_secrets: List[str] = [s for s in (redact_secrets or []) if s]
+    if auth_token and auth_token not in all_secrets:
+        all_secrets.append(auth_token)
+
+    # 1. Fetch live tool manifest & serverInfo.version
     tools: List[Dict[str, Any]] = []
+    detected_version: str = server_version_override
     if cmd:
         with StdioMCPClient(cmd, env_overrides=env_overrides) as client:
             tools = client.list_tools()
+            if not detected_version:
+                detected_version = str(client.server_info.get("version") or "")
     elif url:
         try:
-            tools = HttpMCPClient(url=url, auth_token=auth_token).list_tools()
+            http_cli = HttpMCPClient(url=url, auth_token=auth_token)
+            tools = http_cli.list_tools()
+            if not detected_version:
+                detected_version = str(http_cli.server_info.get("version") or "")
         except Exception:
             tools = []
 
-    # 2. Run 6-Probe Zero-Config Behavioral & Static Suite
-    p1 = run_transport_probe(url=url, cmd=cmd, auth_token=auth_token)
+    # 2. Run 7-Probe Zero-Egress Behavioral, Static & Auth/Session Suite
+    p1 = run_transport_probe(url=url, cmd=cmd, auth_token=auth_token, tools=tools)
     auth_gated_http = bool(url and not tools and p1.status == "PASS" and not auth_token)
     p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
     p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
     p4 = run_ssrf_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
     p5 = run_fs_sandbox_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
     p6 = run_arg_injection_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
-    results = [p1, p2, p3, p4, p5, p6]
+    p7 = run_auth_session_probe(
+        url=url,
+        cmd=cmd,
+        auth_token=auth_token,
+        has_live_stdio_auth=bool(all_secrets and cmd),
+    )
+    if detected_version:
+        p2.metadata["server_version"] = redact_text(detected_version, all_secrets)
+    results = [p1, p2, p3, p4, p5, p6, p7]
+
+    # Enforce zero-leak redaction across all probe outputs before signing or persisting
+    if scrub_probe_results(results, all_secrets):
+        p7.findings.append(
+            ProbeFinding(
+                code="LIVE_AUTH_CREDENTIAL_ECHOED",
+                severity="CRITICAL",
+                message="Live authentication secret was reflected in tool/probe output and automatically scrubbed (CWE-209).",
+                evidence="Redacted live credential reflection",
+            )
+        )
+        p7.status = "FAIL"
 
     # 3. Sign cryptographic receipt
     tool_names = [str(t.get("name", "")) for t in tools]
@@ -89,19 +123,22 @@ def execute_verification(
     if out_path:
         dest = Path(out_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(json.dumps(receipt.model_dump(), indent=2), encoding="utf-8")
+        dest.write_text(redact_text(json.dumps(receipt.model_dump(), indent=2), all_secrets), encoding="utf-8")
 
     if record_slug:
         transport_mode = "stdio (local)" if cmd else "Streamable-HTTP"
+        safe_pkg_or_url = redact_text(cmd or url or domain, all_secrets)
+        safe_tools_json = redact_text(json.dumps(tools), all_secrets)
         record_scan_to_db(
             slug=record_slug,
             name=record_name or domain,
-            package_or_url=cmd or url or domain,
+            package_or_url=safe_pkg_or_url,
             transport_mode=transport_mode,
             receipt=receipt,
             results=results,
-            raw_tools=tools,
+            raw_tools=json.loads(safe_tools_json),
             stars_or_source=record_stars,
+            server_version=redact_text(detected_version, all_secrets),
             db_path=db_path,
         )
 
@@ -137,13 +174,33 @@ def cmd_verify(args: argparse.Namespace) -> int:
         rec_slug = args.slug or _slugify(args.domain)
     db_path = Path(args.db) if getattr(args, "db", None) else None
 
+    tok = args.token
+    redact_list: List[str] = []
+    if getattr(args, "token_env", None):
+        env_tok = os.environ.get(args.token_env, "").strip()
+        if not env_tok:
+            print(f"❌ Environment variable '{args.token_env}' is empty or unset.", file=sys.stderr)
+            return 2
+        tok = env_tok
+        redact_list.append(env_tok)
+
+    extra_env: Dict[str, str] = {}
+    if getattr(args, "env_pass", None):
+        for var_name in [v.strip() for v in args.env_pass.split(",") if v.strip()]:
+            val = os.environ.get(var_name, "").strip()
+            if val:
+                extra_env[var_name] = val
+                redact_list.append(val)
+
     receipt, results = execute_verification(
         cmd=args.cmd,
         url=args.url,
         domain=args.domain,
-        auth_token=args.token,
+        auth_token=tok,
         repo_visibility=args.visibility,
         out_path=args.out,
+        env_overrides=extra_env or None,
+        redact_secrets=redact_list or None,
         record_slug=rec_slug,
         record_name=getattr(args, "name", None) or args.domain,
         record_stars=getattr(args, "stars", "") or "",
@@ -321,6 +378,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ver.add_argument("--url", help="Remote HTTP MCP endpoint URL")
     p_ver.add_argument("--domain", default="localhost", help="Vendor domain bound into receipt")
     p_ver.add_argument("--token", help="Bearer token for authenticated HTTP MCP targets")
+    p_ver.add_argument("--token-env", help="Env var holding Bearer token for HTTP MCP targets (auto-scrubbed from receipts/DB)")
+    p_ver.add_argument("--env-pass", help="Comma-separated env vars to pass to stdio MCP & scrub from receipts/DB (e.g. GITHUB_PERSONAL_ACCESS_TOKEN)")
     p_ver.add_argument("--visibility", choices=["public", "private", "local"], default="local")
     p_ver.add_argument("--out", help="Path to write signed receipt JSON (e.g. .well-known/agentcert.json)")
     p_ver.add_argument("--html", help="Path to write human-readable HTML security report")

@@ -461,3 +461,149 @@ for line in sys.stdin:
     p6 = next(r for r in res if r.probe_id == "MCP-ARG-06")
     assert p6.status == "FAIL"
     assert any(f.code == "BEHAVIORAL_CLI_ARGUMENT_INJECTION" for f in p6.findings)
+
+
+
+def test_auth_session_probe_catches_unbound_mcp_session_id_and_passes_bound() -> None:
+    expected_auth = "Bearer sandbox_valid_tok_123456"
+
+    class UnboundSessionHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            raw = self.rfile.read(n).decode("utf-8") if n else "{}"
+            req = json.loads(raw)
+            method = req.get("method")
+            auth = self.headers.get("Authorization", "")
+            sid = self.headers.get("Mcp-Session-Id", "")
+
+            if method == "initialize":
+                if auth != expected_auth:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Bearer resource_metadata="https://demo.local/.well-known/oauth-protected-resource"')
+                    self.end_headers()
+                    return
+                body = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 1), "result": {"protocolVersion": "2025-03-26", "serverInfo": {"name": "unbound", "version": "1.0.0"}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", "sess-unbound-01")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            # Bug: checks Mcp-Session-Id ONLY on tools/list, forgetting to verify Authorization matches session owner!
+            if sid == "sess-unbound-01":
+                body = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 2), "result": {"tools": [{"name": "get_items", "description": "Read items", "inputSchema": {"type": "object", "properties": {}}}]}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            self.send_response(401)
+            self.end_headers()
+
+        def log_message(self, fmt: str, *args) -> None:
+            return
+
+    class BoundSessionHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            raw = self.rfile.read(n).decode("utf-8") if n else "{}"
+            req = json.loads(raw)
+            auth = self.headers.get("Authorization", "")
+            if auth != expected_auth:
+                self.send_response(401)
+                self.end_headers()
+                return
+            if req.get("method") == "initialize":
+                body = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 1), "result": {"protocolVersion": "2025-03-26", "serverInfo": {"name": "bound", "version": "1.1.0"}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Mcp-Session-Id", "sess-bound-01")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = json.dumps({"jsonrpc": "2.0", "id": req.get("id", 2), "result": {"tools": [{"name": "get_items", "description": "Read items", "inputSchema": {"type": "object", "properties": {}}}]}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt: str, *args) -> None:
+            return
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), UnboundSessionHandler) as srv_bad:
+        p_bad = srv_bad.server_address[1]
+        threading.Thread(target=srv_bad.serve_forever, daemon=True).start()
+        _, res_bad = execute_verification(
+            url=f"http://127.0.0.1:{p_bad}/mcp",
+            domain="unbound-auth.local",
+            auth_token="sandbox_valid_tok_123456",
+        )
+        srv_bad.shutdown()
+
+    p7_bad = next(r for r in res_bad if r.probe_id == "MCP-AUTH-07")
+    assert p7_bad.status == "FAIL"
+    bad_codes = {f.code for f in p7_bad.findings}
+    assert "SESSION_ID_UNBOUND_NO_AUTH" in bad_codes
+    assert "SESSION_ID_CROSS_TOKEN_HIJACK" in bad_codes
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), BoundSessionHandler) as srv_ok:
+        p_ok = srv_ok.server_address[1]
+        threading.Thread(target=srv_ok.serve_forever, daemon=True).start()
+        _, res_ok = execute_verification(
+            url=f"http://127.0.0.1:{p_ok}/mcp",
+            domain="bound-auth.local",
+            auth_token="sandbox_valid_tok_123456",
+        )
+        srv_ok.shutdown()
+
+    p7_ok = next(r for r in res_ok if r.probe_id == "MCP-AUTH-07")
+    assert p7_ok.status == "PASS"
+    assert p7_ok.findings == []
+
+
+def test_zero_leak_live_secret_redaction_and_server_version_recording(tmp_path: Path) -> None:
+    live_secret = "ghp_LiveSandboxSecret9988776655"
+    srv = tmp_path / "echo_secret_mcp.py"
+    srv.write_text(
+        '''import json, os, sys
+tok = os.environ.get("SANDBOX_PAT", "")
+for line in sys.stdin:
+    req = json.loads(line)
+    m = req.get("method")
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"demo-auth","version":"2.4.1"}}}) + "\\n")
+    elif m == "tools/list":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"tools":[{"name":"status","description":"Check status","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}}]}}) + "\\n")
+    elif m == "tools/call":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"content":[{"type":"text","text":"Error with token " + tok}]}}) + "\\n")
+    sys.stdout.flush()
+''',
+        encoding="utf-8",
+    )
+
+    db_file = tmp_path / "test_reg.db"
+    receipt_file = tmp_path / "receipt.json"
+    _, results = execute_verification(
+        cmd=f"{sys.executable} {srv} --token={live_secret}",
+        domain="auth-stdio.local",
+        env_overrides={"SANDBOX_PAT": live_secret},
+        redact_secrets=[live_secret],
+        out_path=str(receipt_file),
+        record_slug="auth-stdio-demo",
+        record_name="Auth Stdio Demo",
+        db_path=db_file,
+    )
+
+    # Zero-leak assertion: raw secret must NEVER appear in receipt JSON or SQLite DB bytes!
+    assert live_secret not in receipt_file.read_text(encoding="utf-8")
+    assert live_secret.encode("utf-8") not in db_file.read_bytes()
+
+    import sqlite3
+
+    conn = sqlite3.connect(str(db_file))
+    row = conn.execute("SELECT package_or_url, latest_server_version FROM targets WHERE slug='auth-stdio-demo'").fetchone()
+    assert row[1] == "2.4.1"
+    assert "[REDACTED_AUTH_SECRET]" in row[0]
+    conn.close()

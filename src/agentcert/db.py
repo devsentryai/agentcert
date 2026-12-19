@@ -76,6 +76,13 @@ def get_conn(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA_SQL)
+    # Non-breaking schema migrations for server_version tracking
+    t_cols = {r["name"] for r in conn.execute("PRAGMA table_info(targets)").fetchall()}
+    if "latest_server_version" not in t_cols:
+        conn.execute("ALTER TABLE targets ADD COLUMN latest_server_version TEXT DEFAULT ''")
+    s_cols = {r["name"] for r in conn.execute("PRAGMA table_info(manifest_snapshots)").fetchall()}
+    if "server_version" not in s_cols:
+        conn.execute("ALTER TABLE manifest_snapshots ADD COLUMN server_version TEXT DEFAULT ''")
     return conn
 
 
@@ -142,6 +149,7 @@ def record_scan_to_db(
     raw_tools: List[Dict[str, Any]],
     stars_or_source: str = "",
     plain_english_override: str = "",
+    server_version: str = "",
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Appends a scan run and (if new or changed) a manifest snapshot into SQLite registry.db."""
@@ -179,10 +187,10 @@ def record_scan_to_db(
             conn.execute(
                 """
                 INSERT INTO manifest_snapshots
-                (target_slug, manifest_sha256, tool_count, estimated_context_tokens, tools_json, diff_from_prev_json, captured_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (target_slug, manifest_sha256, tool_count, estimated_context_tokens, tools_json, diff_from_prev_json, captured_at, server_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (slug, manifest_sha, tool_count, token_tax, json.dumps(raw_tools), json.dumps(diff_obj), now_iso),
+                (slug, manifest_sha, tool_count, token_tax, json.dumps(raw_tools), json.dumps(diff_obj), now_iso, server_version),
             )
         elif prev_snap["manifest_sha256"] != manifest_sha:
             drift_detected = True
@@ -191,10 +199,15 @@ def record_scan_to_db(
             conn.execute(
                 """
                 INSERT INTO manifest_snapshots
-                (target_slug, manifest_sha256, tool_count, estimated_context_tokens, tools_json, diff_from_prev_json, captured_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (target_slug, manifest_sha256, tool_count, estimated_context_tokens, tools_json, diff_from_prev_json, captured_at, server_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (slug, manifest_sha, tool_count, token_tax, json.dumps(raw_tools), json.dumps(diff_obj), now_iso),
+                (slug, manifest_sha, tool_count, token_tax, json.dumps(raw_tools), json.dumps(diff_obj), now_iso, server_version),
+            )
+        elif server_version and not (prev_snap["server_version"] or ""):
+            conn.execute(
+                "UPDATE manifest_snapshots SET server_version = ? WHERE id = ?",
+                (server_version, prev_snap["id"]),
             )
 
         summary_text = plain_english_override or _auto_plain_english(
@@ -212,8 +225,8 @@ def record_scan_to_db(
                 """
                 INSERT INTO targets
                 (slug, name, package_or_url, domain, transport_mode, stars_or_source, plain_english,
-                 first_seen_at, last_seen_at, latest_manifest_sha256, latest_verdict, latest_tool_count, latest_token_tax, total_scans)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                 first_seen_at, last_seen_at, latest_manifest_sha256, latest_verdict, latest_tool_count, latest_token_tax, total_scans, latest_server_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     slug,
@@ -229,6 +242,7 @@ def record_scan_to_db(
                     verdict,
                     tool_count,
                     token_tax,
+                    server_version,
                 ),
             )
         else:
@@ -239,6 +253,7 @@ def record_scan_to_db(
                     stars_or_source = COALESCE(NULLIF(?, ''), stars_or_source),
                     plain_english = ?, last_seen_at = ?, latest_manifest_sha256 = ?,
                     latest_verdict = ?, latest_tool_count = ?, latest_token_tax = ?,
+                    latest_server_version = COALESCE(NULLIF(?, ''), latest_server_version),
                     total_scans = total_scans + 1
                 WHERE slug = ?
                 """,
@@ -254,6 +269,7 @@ def record_scan_to_db(
                     verdict,
                     tool_count,
                     token_tax,
+                    server_version,
                     slug,
                 ),
             )
@@ -322,7 +338,7 @@ def fetch_registry_payload(db_path: Optional[Path] = None) -> Dict[str, Any]:
             if tr["latest_verdict"] == "FAIL":
                 cat = "fail"
                 fail_cnt += 1
-            elif findings:
+            elif any(f.get("severity") in {"CRITICAL", "HIGH", "MEDIUM"} for f in findings):
                 cat = "warn"
                 adv_cnt += 1
             else:

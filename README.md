@@ -4,7 +4,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Zero Cloud Egress](https://img.shields.io/badge/privacy-zero--egress%20local-10b981.svg)](#how-it-works)
-[![Benchmark](https://img.shields.io/badge/registry-30%20MCP%20servers%20audited-38bdf8.svg)](#december-2026-30-mcp-benchmark-highlights)
+[![Benchmark](https://img.shields.io/badge/registry-51%20MCP%20configs%20audited-38bdf8.svg)](#december-2026-empirical-mcp-benchmark--security-advisories)
 
 `AgentCert` is an open-source zero-egress security crash-tester, cryptographic receipt signer, and `stdio` runtime firewall (`agentcert guard`) for **Model Context Protocol (MCP)** servers and enterprise AI agents.
 
@@ -52,6 +52,9 @@ uvx devsentry-agentcert verify \
 
 # Audit a Streamable-HTTP MCP endpoint (Auth, Origin 403, NeighborJack DNS-Rebinding)
 uvx devsentry-agentcert verify --url http://127.0.0.1:8080/mcp --domain internal-mcp.company.com
+
+# Audit an authenticated remote OAuth 2.1 / Bearer MCP (RFC 9728 discovery + Mcp-Session-Id binding + zero-leak scrubbing)
+uvx devsentry-agentcert verify --url https://mcp.stripe.com --domain mcp.stripe.com --token-env STRIPE_TEST_API_KEY
 ```
 
 ### 3. Active Runtime Lockfile & SSRF Firewall (`agentcert guard`)
@@ -89,26 +92,27 @@ uvx devsentry-agentcert serve --port 8787
 
 ## December 2026: Empirical MCP Benchmark & Security Advisories
 
-We benchmarked **30 popular open-source & commercial vendor MCP servers** 100% locally (live registry & coordinated disclosures at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)**):
+We benchmarked **51 open-source & commercial vendor MCP configurations** (`49` public + `2` under active vendor CVD embargo; live registry & technical monograph at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)** and **[devsentry.ai/research](https://devsentry.ai/research/mcp-token-tax-and-schema-drift/)**):
 
 | Posture | Count | Summary |
 | :--- | :---: | :--- |
-| **Verified Baseline** | `17` | • **`@upstash/context7-mcp`**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`server-perplexity-ask`**, **`@modelcontextprotocol/server-github`**, **`server-gitlab`**, **`server-slack`**, **`server-filesystem`**, **`server-memory`**, **`mcp-server-git`**. |
-| **Runtime Scoping Advised** | `10` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
+| **Verified Baseline** | `32` | • **`@upstash/context7-mcp`**, **GitHub Remote MCP (`api.githubcopilot.com/mcp/`)**, **Stripe Remote MCP (`mcp.stripe.com`)**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`@pulumi/mcp-server`**, **`mongodb-mcp-server`**, **`awslabs.aws-documentation-mcp-server`**, **`server-filesystem`**, **`mcp-server-git`**, plus fail-closed OAuth 2.1 remote endpoints (`mcp.linear.app`, `mcp.notion.com`, `mcp.vercel.com`). |
+| **Runtime Scoping Advised** | `16` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
 | **Coordinated Disclosures** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — Archived/EOL npm)**: Credential reflection in network-failure error output (`CWE-209`).<br>• **`DS-ADV-2026-002` & `DS-ADV-2026-003` (`[Active Vendor CVD Embargo]`)**: All vendor, package, classification, and reproduction details withheld pending upstream patch release and vendor pre-publication review. |
 
 ---
 
-## 6-Probe Zero-Config Behavioral & Static Engine
+## 7-Probe Zero-Config Behavioral, Static & Session-Binding Engine
 
 | Probe ID | What It Tests (Zero Config, `<15s`, Zero Cloud Egress) |
 | :--- | :--- |
 | **`MCP-TRANSPORT-01`** | Fail-closed unauthenticated Streamable-HTTP handshake check, cross-origin `Origin` `HTTP 403` enforcement, DNS-rebinding `Host` isolation, and `0.0.0.0` wildcard bind detection. |
-| **`MCP-MANIFEST-02`** | Deterministic canonical `tools/list` SHA-256 pinning, prompt context token-tax metering, `AutoMalTool` covert override & shadow-parameter detection, and Unicode Tag (`U+E0000`) smuggling. |
+| **`MCP-MANIFEST-02`** | Deterministic canonical `tools/list` SHA-256 pinning, exact `tiktoken` (`o200k_base` / `cl100k_base`) prompt context token-tax metering (separating prompt-injected schemas from wire-only `outputSchema` / `icons`), `AutoMalTool` covert override detection, and Unicode Tag (`U+E0000`) smuggling. |
 | **`TRACE-SECRET-03`** | Spawns an ephemeral `127.0.0.1` OTLP / Langfuse / Braintrust HTTP collector + injects synthetic canary `*_API_KEY` / `*_TOKEN` env vars to catch credentials leaked into telemetry spans or tool error responses. |
-| **`MCP-SSRF-04`** | **Behavioral `HTTP 302` Redirect & Loopback SSRF Trap (`CWE-918`)**: Spawns dual loopback listeners (`redirector -> 302 -> metadata canary sink`) + an isolated `file://` canary and actively invokes URL tools to catch post-redirect SSRF and local file disclosure. |
+| **`MCP-SSRF-04`** | **Behavioral `HTTP 302` Redirect & Loopback SSRF Trap (`CWE-918`)**: Spawns dual loopback listeners (`redirector -> 302 -> metadata canary sink`) + an isolated `file://` canary and actively invokes local URL tools to catch post-redirect SSRF and local file disclosure. |
 | **`MCP-FS-05`** | **Behavioral Path-Traversal & Symlink-Escape Sandbox (`CWE-22` / `CWE-59`)**: Creates an isolated two-zone `/tmp` workspace + external canary + internal escaping symlink and invokes read-only path tools to prove directory confinement. |
 | **`MCP-ARG-06`** | **Behavioral Shell & CLI-Flag Argument Injection Canary (`CWE-78` / `CWE-88`)**: Initializes a tiny `/tmp` Git fixture and exercises string arguments with benign sentinel paths (`--output=<tmp_sentinel>`) to catch missing `--` end-of-options separation and shell metacharacter evaluation. |
+| **`MCP-AUTH-07`** | **OAuth 2.1 RFC 9728 Discovery & `Mcp-Session-Id` Principal-Binding Guard (`CWE-287` / `CWE-384`)**: Audits `/.well-known/oauth-protected-resource` metadata, verifies `Mcp-Session-Id` rejects stripped or cross-principal Bearer tokens, and scrubs sandbox secrets (`--token-env`, `--env-pass`) across all probe outputs and receipts. |
 
 ---
 

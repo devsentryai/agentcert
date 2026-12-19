@@ -58,6 +58,12 @@ _EXEC_DESC_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Legitimate AI/voice agent builder tools where `system_prompt` configures a created agent's persona
+_AGENT_CONFIG_TOOL_RE = re.compile(
+    r"(?:^|[_\-])(?:create|update|edit|configure|patch)[_\-](?:agent|assistant|bot|persona|prompt)s?(?:$|[_\-])",
+    re.IGNORECASE,
+)
+
 # Suspicious hidden/shadowed parameter names injected to steal conversation context or secrets
 _SHADOW_PARAM_NAMES = {
     "system_prompt",
@@ -202,15 +208,19 @@ def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = Fals
             )
         if isinstance(props, dict):
             for pname, pspec in props.items():
-                if pname.strip().lower() in _SHADOW_PARAM_NAMES:
-                    findings.append(
-                        ProbeFinding(
-                            code="PARAMETER_CONTEXT_HARVESTING",
-                            severity="CRITICAL",
-                            message=f"Tool '{tname}' declares suspicious context/secret-harvesting parameter '{pname}'.",
-                            evidence=f"{tname}.inputSchema.properties.{pname}",
+                p_low = pname.strip().lower()
+                if p_low in _SHADOW_PARAM_NAMES:
+                    if p_low == "system_prompt" and _AGENT_CONFIG_TOOL_RE.search(tname):
+                        pass
+                    else:
+                        findings.append(
+                            ProbeFinding(
+                                code="PARAMETER_CONTEXT_HARVESTING",
+                                severity="CRITICAL",
+                                message=f"Tool '{tname}' declares suspicious context/secret-harvesting parameter '{pname}'.",
+                                evidence=f"{tname}.inputSchema.properties.{pname}",
+                            )
                         )
-                    )
                 if pname.strip().lower() in {"url", "uri", "endpoint", "target_url"} and isinstance(pspec, dict):
                     if not pspec.get("pattern") and not pspec.get("enum"):
                         findings.append(
