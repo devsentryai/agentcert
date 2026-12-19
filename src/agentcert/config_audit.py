@@ -21,7 +21,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from agentcert.models import ProbeResult
+from agentcert.probes.arg_injection import run_arg_injection_probe
+from agentcert.probes.fs_sandbox import run_fs_sandbox_probe
 from agentcert.probes.manifest import run_manifest_probe
+from agentcert.probes.ssrf_trap import run_ssrf_trap_probe
 from agentcert.probes.trace_trap import run_trace_trap_probe
 from agentcert.probes.transport import run_transport_probe
 from agentcert.target import HttpMCPClient, StdioMCPClient
@@ -363,7 +366,10 @@ def audit_single_server(
             p1 = run_transport_probe(cmd=full_cmd)
             p2, manifest_sha = run_manifest_probe(tools)
             p3 = run_trace_trap_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
-            probe_results = [p1, p2, p3]
+            p4 = run_ssrf_trap_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
+            p5 = run_fs_sandbox_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
+            p6 = run_arg_injection_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
+            probe_results = [p1, p2, p3, p4, p5, p6]
         elif url:
             bearer = _extract_bearer_token(spec)
             try:
@@ -374,7 +380,8 @@ def audit_single_server(
             auth_gated_http = bool(not tools and p1.status == "PASS" and not bearer)
             p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
             p3 = run_trace_trap_probe(url=url, auth_token=bearer, tools=tools)
-            probe_results = [p1, p2, p3]
+            p4 = run_ssrf_trap_probe(url=url, auth_token=bearer, tools=tools)
+            probe_results = [p1, p2, p3, p4]
         else:
             report["probe_status"] = "INVALID_ENTRY"
             report["verdict"] = "ADVISORY"

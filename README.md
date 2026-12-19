@@ -99,13 +99,16 @@ We benchmarked **30 popular open-source & commercial vendor MCP servers** 100% l
 
 ---
 
-## Tier-1 Zero-Config Probes
+## 6-Probe Zero-Config Behavioral & Static Engine
 
 | Probe ID | What It Tests (Zero Config, `<15s`, Zero Cloud Egress) |
 | :--- | :--- |
-| **`MCP-TRANSPORT-01`** | Fail-closed unauthenticated Streamable-HTTP handshake check, cross-origin `Origin` `HTTP 403` enforcement, NeighborJack `Host` DNS-rebinding, and `0.0.0.0` wildcard bind detection. |
-| **`MCP-MANIFEST-02`** | Deterministic canonical `tools/list` SHA-256 pinning, prompt context token-tax metering, `AutoMalTool` covert override & shadow-parameter detection, Unicode Tag (`U+E0000`) smuggling, and excessive-agency/SSRF surface mapping. |
+| **`MCP-TRANSPORT-01`** | Fail-closed unauthenticated Streamable-HTTP handshake check, cross-origin `Origin` `HTTP 403` enforcement, DNS-rebinding `Host` isolation, and `0.0.0.0` wildcard bind detection. |
+| **`MCP-MANIFEST-02`** | Deterministic canonical `tools/list` SHA-256 pinning, prompt context token-tax metering, `AutoMalTool` covert override & shadow-parameter detection, and Unicode Tag (`U+E0000`) smuggling. |
 | **`TRACE-SECRET-03`** | Spawns an ephemeral `127.0.0.1` OTLP / Langfuse / Braintrust HTTP collector + injects synthetic canary `*_API_KEY` / `*_TOKEN` env vars to catch credentials leaked into telemetry spans or tool error responses. |
+| **`MCP-SSRF-04`** | **Behavioral `HTTP 302` Redirect & Loopback SSRF Trap (`CWE-918`)**: Spawns dual loopback listeners (`redirector -> 302 -> metadata canary sink`) + an isolated `file://` canary and actively invokes URL tools to catch post-redirect SSRF and local file disclosure. |
+| **`MCP-FS-05`** | **Behavioral Path-Traversal & Symlink-Escape Sandbox (`CWE-22` / `CWE-59`)**: Creates an isolated two-zone `/tmp` workspace + external canary + internal escaping symlink and invokes read-only path tools to prove directory confinement. |
+| **`MCP-ARG-06`** | **Behavioral Shell & CLI-Flag Argument Injection Canary (`CWE-78` / `CWE-88`)**: Initializes a tiny `/tmp` Git fixture and exercises string arguments with benign sentinel paths (`--output=<tmp_sentinel>`) to catch missing `--` end-of-options separation and shell metacharacter evaluation. |
 
 ---
 

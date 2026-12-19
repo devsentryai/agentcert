@@ -22,7 +22,10 @@ from agentcert.config_audit import (
 from agentcert.db import DEFAULT_DB_PATH, record_scan_to_db
 from agentcert.guard import GuardPolicy, run_stdio_guard_proxy
 from agentcert.models import AgentCertReceipt, ProbeResult
+from agentcert.probes.arg_injection import run_arg_injection_probe
+from agentcert.probes.fs_sandbox import run_fs_sandbox_probe
 from agentcert.probes.manifest import run_manifest_probe
+from agentcert.probes.ssrf_trap import run_ssrf_trap_probe
 from agentcert.probes.trace_trap import run_trace_trap_probe
 from agentcert.probes.transport import run_transport_probe
 from agentcert.receipt import build_and_sign_receipt, verify_receipt_and_live_drift
@@ -63,12 +66,15 @@ def execute_verification(
         except Exception:
             tools = []
 
-    # 2. Run Tier-1 Zero-Config Exploit Probes
+    # 2. Run 6-Probe Zero-Config Behavioral & Static Suite
     p1 = run_transport_probe(url=url, cmd=cmd, auth_token=auth_token)
     auth_gated_http = bool(url and not tools and p1.status == "PASS" and not auth_token)
     p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
     p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
-    results = [p1, p2, p3]
+    p4 = run_ssrf_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
+    p5 = run_fs_sandbox_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
+    p6 = run_arg_injection_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
+    results = [p1, p2, p3, p4, p5, p6]
 
     # 3. Sign cryptographic receipt
     tool_names = [str(t.get("name", "")) for t in tools]

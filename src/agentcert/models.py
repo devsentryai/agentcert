@@ -50,7 +50,7 @@ class LiveHeartbeatBlock(BaseModel):
 
 
 class ProbesSummaryBlock(BaseModel):
-    suite_version: str = "2026.12.1"
+    suite_version: str = "2026.12.2-6probe"
     tier_achieved: int = 1
     passed: int
     failed: int

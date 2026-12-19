@@ -117,6 +117,8 @@ def run_trace_trap_probe(
             "RAYGUN_PAT_TOKEN": env_canary,
             "NEON_API_KEY": env_canary,
             "AGENTCERT_CANARY_SECRET": env_canary,
+            "NO_PROXY": "127.0.0.1,localhost,::1",
+            "no_proxy": "127.0.0.1,localhost,::1",
         }
 
         stdout_dump = ""

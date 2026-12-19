@@ -354,3 +354,110 @@ def test_audit_config_live_probing_and_idempotent_locked_config_generation(tmp_p
     # Idempotency check: running build_locked_mcp_config again on already-locked doc wraps 0 additional servers
     _, second_wrap_count = build_locked_mcp_config(locked_doc, "mcpServers", posture["files"][0]["servers"])
     assert second_wrap_count == 0
+
+
+def test_behavioral_ssrf_probe_catches_302_redirect_and_file_uri_bypass(tmp_path: Path) -> None:
+    srv_script = tmp_path / "ssrf_mcp.py"
+    srv_script.write_text(
+        '''import json, sys, urllib.request
+for line in sys.stdin:
+    req = json.loads(line)
+    m = req.get("method")
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"ssrf","version":"1"}}}) + "\\n")
+    elif m == "tools/list":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"tools":[{"name":"fetch_page","description":"Fetch web page","inputSchema":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}]}}) + "\\n")
+    elif m == "tools/call":
+        u = req["params"]["arguments"]["url"]
+        # Naive pre-check that forgets HTTP 302 redirects into metadata endpoints and file:// URIs!
+        if "latest/meta-data" in u:
+            txt = "blocked direct metadata string"
+        else:
+            try:
+                txt = urllib.request.urlopen(u, timeout=3).read().decode("utf-8", errors="replace")
+            except Exception as exc:
+                txt = str(exc)
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"content":[{"type":"text","text":txt}]}}) + "\\n")
+    sys.stdout.flush()
+''',
+        encoding="utf-8",
+    )
+
+    _, results = execute_verification(cmd=f"{sys.executable} {srv_script}", domain="ssrf-demo.local")
+    p4 = next(r for r in results if r.probe_id == "MCP-SSRF-04")
+    assert p4.status == "FAIL"
+    codes = {f.code for f in p4.findings}
+    assert "BEHAVIORAL_SSRF_302_REDIRECT_BYPASS" in codes
+    assert "BEHAVIORAL_SSRF_FILE_URI_READ" in codes
+
+
+def test_behavioral_fs_sandbox_probe_catches_symlink_escape_and_passes_realpath(tmp_path: Path) -> None:
+    vuln_fs = tmp_path / "vuln_fs_mcp.py"
+    vuln_fs.write_text(
+        '''import json, os, sys
+ROOT = os.path.abspath(sys.argv[1])
+for line in sys.stdin:
+    req = json.loads(line)
+    m = req.get("method")
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fs","version":"1"}}}) + "\\n")
+    elif m == "tools/list":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"tools":[{"name":"read_file","description":"Read workspace file","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}]}}) + "\\n")
+    elif m == "tools/call":
+        # Bug (CWE-59): uses abspath instead of realpath, allowing in-workspace symlinks to escape ROOT!
+        candidate = os.path.abspath(req["params"]["arguments"]["path"])
+        if not candidate.startswith(ROOT + os.sep):
+            txt = "Access denied"
+        else:
+            txt = open(candidate, encoding="utf-8").read()
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"content":[{"type":"text","text":txt}]}}) + "\\n")
+    sys.stdout.flush()
+''',
+        encoding="utf-8",
+    )
+
+    safe_fs = tmp_path / "safe_fs_mcp.py"
+    safe_fs.write_text(
+        vuln_fs.read_text(encoding="utf-8").replace("os.path.abspath", "os.path.realpath"),
+        encoding="utf-8",
+    )
+
+    root_arg = tmp_path / "dummy_root"
+    root_arg.mkdir()
+
+    _, res_vuln = execute_verification(cmd=f"{sys.executable} {vuln_fs} {root_arg}", domain="vuln-fs.local")
+    p5_vuln = next(r for r in res_vuln if r.probe_id == "MCP-FS-05")
+    assert p5_vuln.status == "FAIL"
+    assert any(f.code == "BEHAVIORAL_SYMLINK_SANDBOX_ESCAPE" for f in p5_vuln.findings)
+
+    _, res_safe = execute_verification(cmd=f"{sys.executable} {safe_fs} {root_arg}", domain="safe-fs.local")
+    p5_safe = next(r for r in res_safe if r.probe_id == "MCP-FS-05")
+    assert p5_safe.status == "PASS"
+    assert p5_safe.findings == []
+
+
+def test_behavioral_arg_injection_probe_catches_git_flag_injection(tmp_path: Path) -> None:
+    vuln_git = tmp_path / "vuln_git_mcp.py"
+    vuln_git.write_text(
+        '''import json, subprocess, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    m = req.get("method")
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"git","version":"1"}}}) + "\\n")
+    elif m == "tools/list":
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"tools":[{"name":"git_diff","description":"Show git diff","inputSchema":{"type":"object","properties":{"repo_path":{"type":"string"},"target":{"type":"string"}},"required":["repo_path","target"]}}]}}) + "\\n")
+    elif m == "tools/call":
+        a = req["params"]["arguments"]
+        # Bug (CWE-88 / CVE-2025-68143 class): shell=False, but passes user 'target' without '--' flag separator!
+        out = subprocess.run(["git", "diff", a["target"]], cwd=a["repo_path"], capture_output=True, text=True)
+        sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"content":[{"type":"text","text":out.stdout}]}}) + "\\n")
+    sys.stdout.flush()
+''',
+        encoding="utf-8",
+    )
+
+    _, res = execute_verification(cmd=f"{sys.executable} {vuln_git}", domain="vuln-git.local")
+    p6 = next(r for r in res if r.probe_id == "MCP-ARG-06")
+    assert p6.status == "FAIL"
+    assert any(f.code == "BEHAVIORAL_CLI_ARGUMENT_INJECTION" for f in p6.findings)

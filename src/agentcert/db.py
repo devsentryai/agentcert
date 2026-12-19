@@ -118,7 +118,7 @@ def _auto_plain_english(
     if meds:
         codes = ", ".join(sorted({f["code"] for f in meds}))
         return (
-            f"Passed core transport, poisoning, and secret-leak probes ({tool_count} tool(s), ~{token_tax:,} prompt tokens), "
+            f"Passed transport, manifest, telemetry-leak, and local behavioral sandbox probes ({tool_count} tool(s), ~{token_tax:,} prompt tokens), "
             f"with {len(meds)} architecture advisory signal(s) ({codes}) requiring blast-radius or egress scoping.{drift_note}"
         )
     if "HTTP" in transport_mode and tool_count == 0:
@@ -127,7 +127,7 @@ def _auto_plain_english(
             f"unauthenticated Streamable-HTTP probes (0 unauthenticated tools exposed).{drift_note}"
         )
     return (
-        f"Clean Tier-1 pass across transport, AutoMalTool manifest poisoning, and 127.0.0.1 OTLP secret-leak probes "
+        f"Clean Tier-1 pass across transport, AutoMalTool manifest poisoning, 127.0.0.1 OTLP secret-leak, and local behavioral sandbox probes "
         f"({tool_count} tool(s), ~{token_tax:,} prompt tokens, 0 findings).{drift_note}"
     )
 

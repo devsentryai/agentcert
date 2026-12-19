@@ -683,6 +683,9 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         ["M2", map["MCP-MANIFEST-02"]],
         ["S3", map["TRACE-SECRET-03"]],
       ];
+      if (map["MCP-SSRF-04"]) cols.push(["R4", map["MCP-SSRF-04"]]);
+      if (map["MCP-FS-05"]) cols.push(["F5", map["MCP-FS-05"]]);
+      if (map["MCP-ARG-06"]) cols.push(["A6", map["MCP-ARG-06"]]);
       return `<span class="mono pmatrix">` + cols.map(([lbl, st]) => {
         const ok = st === "PASS";
         return `<span class="pcell ${ok ? 'p-ok' : 'p-err'}">${lbl}:${ok ? 'OK' : 'ERR'}</span>`;
