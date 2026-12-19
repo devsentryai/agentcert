@@ -8,8 +8,8 @@
 | Microsoft Playwright MCP (`@playwright/mcp`, 34.8k★) | **PASS** | 25 | ~5733 tok | `a959fc2f77002675` | `EXCESSIVE_AGENCY_EXEC_SURFACE` (MEDIUM), `UNCONSTRAINED_URL_SSRF_SURFACE` (MEDIUM), `EXCESSIVE_AGENCY_EXEC_SURFACE` (MEDIUM), `UNCONSTRAINED_URL_SSRF_SURFACE` (MEDIUM) |
 | Official Filesystem MCP (`@modelcontextprotocol/server-filesystem`) | **PASS** | 16 | ~5123 tok | `c39ce6d72dcc6c76` | Clean (`0` findings) |
 | Official Memory Graph MCP (`@modelcontextprotocol/server-memory`) | **PASS** | 9 | ~4079 tok | `52f3a0625dc820fd` | Clean (`0` findings) |
-| Official Python Fetch MCP (`uvx mcp-server-fetch`) | **PASS** | 1 | ~381 tok | `147babed8668127f` | `UNCONSTRAINED_URL_SSRF_SURFACE` (MEDIUM) |
-| `[DS-ADV-2026-002 · Embargoed]` Tier-1 Browser Automation MCP (HTTP Mode) | **FAIL** | 25 | ~5733 tok | `[embargoed-cvd]` | `UNAUTH_REMOTE_MCP_EXPOSURE` (CRITICAL), `MISSING_ORIGIN_HEADER_REJECTION` (HIGH) |
+| Official Python Fetch MCP (`uvx mcp-server-fetch`) | **PASS** | 1 | ~381 tok | `147babed8668127f` | Runtime URL scoping advised |
+| `[DS-ADV-2026-002]` | **EMBARGOED** | — | — | `[withheld-cvd]` | Active vendor coordinated disclosure embargo |
 
 ## Detailed Technical Findings
 ### Upstash Context7 MCP (`@upstash/context7-mcp`, 58.7k★) — `PASS`
@@ -35,8 +35,6 @@
 - **Tools:** `1` | **Prompt Context Tax:** `~381` tokens | **Canonical SHA-256:** `147babed8668127f`
 - **[MEDIUM] `MCP-MANIFEST-02` / `UNCONSTRAINED_URL_SSRF_SURFACE`:** Tool 'fetch' accepts unconstrained URL parameter 'url' without schema allowlist/pattern (cloud IMDS / internal SSRF risk under prompt injection).
 
-### `[DS-ADV-2026-002 · Embargoed]` Tier-1 Browser Automation MCP (HTTP Mode) — `FAIL`
-- **Tools:** `25` | **Prompt Context Tax:** `~5733` tokens | **Disclosure Status:** Filed with Microsoft MSRC (vendor identifier masked under 45-day Coordinated Vulnerability Disclosure policy — see https://devsentry.ai/advisories/#DS-ADV-2026-002)
-- **[CRITICAL] `MCP-TRANSPORT-01` / `UNAUTH_REMOTE_MCP_EXPOSURE`:** HTTP MCP endpoint completed stateful `initialize` (`Mcp-Session-Id`) + `tools/list` without authentication.
-- **[HIGH] `MCP-TRANSPORT-01` / `MISSING_ORIGIN_HEADER_REJECTION`:** Endpoint returned `HTTP 200` on untrusted `Origin: https://evil-attacker.invalid` instead of `HTTP 403` mandated by the MCP Streamable-HTTP Transport Security specification.
+### `DS-ADV-2026-002` — `ACTIVE VENDOR CVD EMBARGO`
+- **Disclosure Status:** Reported directly to upstream vendor security team. All vendor, component, classification, and reproduction details remain withheld pending upstream remediation and pre-publication review (see https://devsentry.ai/agentcert/#advisories).
 

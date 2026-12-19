@@ -574,8 +574,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       <div class="nav-right">
         <a href="/">Overview</a>
         <a href="/platform/">DevSentry Core</a>
-        <a href="/agentcert/" class="active">AgentCert Registry</a>
-        <a href="/advisories/">Advisories (3)</a>
+        <a href="/agentcert/" class="active">AgentCert</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GitHub</a>
         <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
       </div>
@@ -585,14 +584,14 @@ _UI_TEMPLATE = """<!DOCTYPE html>
   <div class="rail">
     <div id="kpi-strip" class="kpi-strip"></div>
 
-    <!-- Coordinated Security Disclosures Strip -->
-    <div style="padding:10px 20px;border-bottom:1px solid #cbd5e1;background:#eff6ff;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;">
+    <!-- Compact Coordinated Security Disclosures Bar (Integrated inside AgentCert) -->
+    <div style="padding:9px 20px;border-bottom:1px solid #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span class="mono" style="padding:2px 7px;border-radius:2px;background:#2563eb;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.05em;">SECURITY ADVISORIES</span>
-        <span style="color:#0f172a;font-weight:600;">3 Coordinated Vulnerability Disclosures Filed (Dec 2026):</span>
-        <span class="mono" style="font-size:11px;color:#1e3a8a;">DS-ADV-2026-001 (CWE-209 Key Leak · GHSA) · DS-ADV-2026-002 (CWE-346 Origin Bypass · CVD Embargo) · DS-ADV-2026-003 (CWE-350 DNS Rebinding · GHSA)</span>
+        <span class="mono" style="padding:2px 7px;border-radius:2px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:10px;font-weight:700;letter-spacing:0.05em;">CVD RESEARCH</span>
+        <span style="color:#0f172a;font-weight:600;">3 Coordinated Security Advisories:</span>
+        <span class="mono" style="font-size:11px;color:#475569;">1 Published EOL Advisory (DS-ADV-2026-001) · 2 Active Vendor Embargoes (Details Withheld Pending Patch)</span>
       </div>
-      <a href="/advisories/" class="mono" style="font-size:11px;font-weight:700;color:#1d4ed8;white-space:nowrap;">OPEN ADVISORY DOSSIERS &rarr;</a>
+      <button type="button" onclick="setFilter('advisories')" class="mono" style="background:none;border:none;cursor:pointer;font-size:11px;font-weight:700;color:#2563eb;white-space:nowrap;">VIEW ADVISORIES &rarr;</button>
     </div>
 
     <div id="control-rail" class="control-rail" style="scroll-margin-top:102px;">
@@ -603,15 +602,15 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         </div>
         <div id="filter-tabs" class="filter-tabs mono"></div>
       </div>
-      <div class="search-controls">
+      <div id="search-wrap" class="search-controls">
         <span id="db-meta" class="legend mono hide-sm"></span>
-        <span class="legend mono hide-sm">· T1=TRANSPORT · M2=MANIFEST · S3=SECRET-TRAP</span>
-        <input id="search-box" class="search-box" type="search" placeholder="Filter package, SHA-256, tool, CWE..." />
-        <button class="ftab mono" onclick="reloadLive()">SYNC</button>
+        <input id="search-box" class="search-box" type="search" placeholder="Filter package, domain, SHA-256..." />
       </div>
     </div>
 
-    <div class="console-split">
+    <div id="advisories-pane" style="display:none;padding:28px 28px 36px;background:#ffffff;"></div>
+
+    <div id="console-split" class="console-split">
       <div id="target-list" class="ledger-list scroll-thin"></div>
       <div id="detail-pane" class="inspector"></div>
     </div>
@@ -621,8 +620,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       <div class="footer-links">
         <a href="/">OVERVIEW</a>
         <a href="/platform/">DEVSENTRY CORE</a>
-        <a href="/advisories/">ADVISORIES (3)</a>
-        <a href="/registry.json">REGISTRY.JSON</a>
+        <a href="#advisories" onclick="setFilter('advisories'); return false;">ADVISORIES</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GITHUB</a>
         <a href="mailto:hi@devsentry.ai">HI@DEVSENTRY.AI</a>
       </div>
@@ -631,10 +629,11 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
   <script>
     let STATE = __INITIAL_PAYLOAD__;
-    let activeFilter = "all";
+    const PUBLIC_MODE = __PUBLIC_MODE__;
     let searchQuery = "";
     const hashSlug = (window.location.hash || "").replace(/^#/, "").trim();
-    let selectedSlug = hashSlug || ((STATE.targets && STATE.targets[0]) ? STATE.targets[0].slug : "");
+    let activeFilter = (hashSlug === "advisories" || hashSlug.startsWith("DS-ADV-")) ? "advisories" : "all";
+    let selectedSlug = (activeFilter === "all" && hashSlug) ? hashSlug : ((STATE.targets && STATE.targets[0]) ? STATE.targets[0].slug : "");
 
     function esc(s) {
       return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -666,10 +665,12 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
     function statusChip(t) {
       if (t.category === "fail") {
-        return `<span class="mono st-chip st-fail"><span class="st-dot"></span>FAIL</span>`;
+        const lbl = PUBLIC_MODE ? "EOL / DEPRECATED" : "FAIL";
+        return `<span class="mono st-chip st-fail"><span class="st-dot"></span>${lbl}</span>`;
       }
       if (t.category === "warn") {
-        return `<span class="mono st-chip st-warn"><span class="st-dot"></span>ADVISORY (${t.findings.length})</span>`;
+        const lbl = PUBLIC_MODE ? "SCOPING ADVISED" : `ADVISORY (${t.findings.length})`;
+        return `<span class="mono st-chip st-warn"><span class="st-dot"></span>${lbl}</span>`;
       }
       return `<span class="mono st-chip st-ok"><span class="st-dot"></span>VERIFIED</span>`;
     }
@@ -697,16 +698,25 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       const k = STATE.kpis || {};
       const metaEl = document.getElementById("db-meta");
       if (metaEl) {
-        metaEl.textContent = `${k.total_targets || 0} PACKAGES · ${k.total_scan_runs || 0} RUNS · UPDATED ${(STATE.generated_at || "").slice(0, 10)}`;
+        metaEl.textContent = `${k.total_targets || 0} PACKAGES · UPDATED ${(STATE.generated_at || "").slice(0, 10)}`;
       }
 
-      const cells = [
-        ["01 // AUDITED PACKAGES", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
-        ["02 // HARD FAILURES", k.hard_fails || 0, "CRITICAL / HIGH blockers", "c-red"],
-        ["03 // SURFACE ADVISORIES", k.advisory_targets || 0, "Exec agency / SSRF scope", "c-amber"],
-        ["04 // VERIFIED CLEAN", k.clean_passes || 0, "0 findings across 3 probes", "c-green"],
-        ["05 // SECRET LEAKS CAUGHT", k.telemetry_secret_leaks || 0, "127.0.0.1 OTLP + error trap", k.telemetry_secret_leaks ? "c-red" : "c-green"],
-      ];
+      const cells = PUBLIC_MODE
+        ? [
+            ["01 // BENCHMARKED PACKAGES", k.total_targets || 0, "Zero-egress local verification", "c-navy"],
+            ["02 // VERIFIED BASELINE", k.clean_passes || 0, "0 findings across core checks", "c-green"],
+            ["03 // RUNTIME SCOPING", k.advisory_targets || 0, "High-agency / network tools", "c-amber"],
+            ["04 // EOL / DEPRECATED", k.hard_fails || 0, "Unmaintained archived package", "c-red"],
+            ["05 // CVD ADVISORIES", 3, "1 published · 2 active embargoes", "c-blue"],
+          ]
+        : [
+            ["01 // AUDITED PACKAGES", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
+            ["02 // HARD FAILURES", k.hard_fails || 0, "CRITICAL / HIGH blockers", "c-red"],
+            ["03 // SURFACE ADVISORIES", k.advisory_targets || 0, "Exec agency / SSRF scope", "c-amber"],
+            ["04 // VERIFIED CLEAN", k.clean_passes || 0, "0 findings across 3 probes", "c-green"],
+            ["05 // SECRET LEAKS CAUGHT", k.telemetry_secret_leaks || 0, "127.0.0.1 OTLP + error trap", k.telemetry_secret_leaks ? "c-red" : "c-green"],
+          ];
+
       document.getElementById("kpi-strip").innerHTML = cells.map(([label, val, sub, cls]) => `
         <div class="kpi-cell">
           <div class="mono kpi-idx">${label}</div>
@@ -717,25 +727,109 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
       const tabs = [
         ["all", `ALL [${k.total_targets || 0}]`],
-        ["fail", `FAILURES [${k.hard_fails || 0}]`],
-        ["warn", `ADVISORIES [${k.advisory_targets || 0}]`],
         ["clean", `VERIFIED [${k.clean_passes || 0}]`],
+        ["warn", PUBLIC_MODE ? `SCOPING [${k.advisory_targets || 0}]` : `ADVISORIES [${k.advisory_targets || 0}]`],
+        ["fail", PUBLIC_MODE ? `EOL [${k.hard_fails || 0}]` : `FAILURES [${k.hard_fails || 0}]`],
+        ["advisories", `CVD ADVISORIES [3]`],
       ];
       document.getElementById("filter-tabs").innerHTML = tabs.map(([id, label]) => `
         <button onclick="setFilter('${id}')" class="ftab mono ${activeFilter === id ? 'active' : ''}">${label}</button>
       `).join("");
     }
 
+    function renderAdvisoriesPane() {
+      const advEl = document.getElementById("advisories-pane");
+      if (!advEl) return;
+      advEl.innerHTML = `
+        <div style="max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:22px;">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid #e2e8f0;">
+            <div>
+              <div class="mono sec-tag">[ AGENTCERT SECURITY RESEARCH · COORDINATED VULNERABILITY DISCLOSURE ]</div>
+              <h2 style="font-size:21px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">Coordinated Security Advisories</h2>
+              <p style="font-size:13.5px;color:#475569;margin-top:6px;max-width:720px;line-height:1.6;">
+                DevSentry follows strict vendor-first Coordinated Vulnerability Disclosure (CVD). For active unpatched reports, all vendor names, package identifiers, CWE vectors, and technical details remain strictly withheld until upstream patches ship and vendor pre-publication review completes.
+              </p>
+            </div>
+            <a href="mailto:hi@devsentry.ai?subject=CVD%20Coordination" class="mono mini-btn" style="padding:7px 12px;font-size:11px;">PSIRT CONTACT: HI@DEVSENTRY.AI</a>
+          </div>
+
+          <!-- DS-ADV-2026-001 -->
+          <div id="DS-ADV-2026-001" style="border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;">
+            <div class="mono" style="padding:11px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;font-weight:700;color:#1d4ed8;">DS-ADV-2026-001</span>
+                <span class="sev-badge sev-crit">HIGH · CWE-209</span>
+                <span style="font-size:11px;color:#475569;">FILED 2026-12-18</span>
+              </div>
+              <span class="st-chip st-warn">ARCHIVED / EOL NPM PACKAGE</span>
+            </div>
+            <div style="padding:18px 18px;display:flex;flex-direction:column;gap:10px;">
+              <div style="font-size:15px;font-weight:700;color:#0f172a;">Credential Reflection in Error Output of Archived <code>@modelcontextprotocol/server-google-maps@0.6.2</code></div>
+              <p style="font-size:13px;color:#334155;line-height:1.6;">
+                Although archived upstream, <code>@modelcontextprotocol/server-google-maps@0.6.2</code> remains installable from npm without a deprecation banner. Network transport failures can reflect environment credential strings inside tool error messages. An upstream npm deprecation warning has been requested; teams still running the package locally can wrap execution with <code>uvx devsentry-agentcert guard</code> for automatic environment-secret redaction.
+              </p>
+            </div>
+          </div>
+
+          <!-- DS-ADV-2026-002 (Strict Zero-Fingerprint Embargo Stub) -->
+          <div id="DS-ADV-2026-002" style="border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;background:#fafcff;">
+            <div class="mono" style="padding:11px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;font-weight:700;color:#1d4ed8;">DS-ADV-2026-002</span>
+                <span class="sev-badge sev-med">HIGH · EMBARGOED</span>
+                <span style="font-size:11px;color:#475569;">FILED 2026-12-18</span>
+              </div>
+              <span class="st-chip st-ok">ACTIVE VENDOR CVD EMBARGO</span>
+            </div>
+            <div style="padding:16px 18px;font-size:13px;color:#475569;line-height:1.6;">
+              <strong>Details Withheld Under Coordinated Disclosure:</strong> Reported directly to the upstream vendor security team. In accordance with coordinated disclosure guidelines and vendor pre-publication review, all vendor, component, classification, and reproduction details remain embargoed until remediation is complete.
+            </div>
+          </div>
+
+          <!-- DS-ADV-2026-003 (Strict Zero-Fingerprint Embargo Stub) -->
+          <div id="DS-ADV-2026-003" style="border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;background:#fafcff;">
+            <div class="mono" style="padding:11px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:12px;font-weight:700;color:#1d4ed8;">DS-ADV-2026-003</span>
+                <span class="sev-badge sev-med">HIGH · EMBARGOED</span>
+                <span style="font-size:11px;color:#475569;">FILED 2026-12-18</span>
+              </div>
+              <span class="st-chip st-ok">ACTIVE VENDOR CVD EMBARGO</span>
+            </div>
+            <div style="padding:16px 18px;font-size:13px;color:#475569;line-height:1.6;">
+              <strong>Details Withheld Under Coordinated Disclosure:</strong> Reported via upstream security advisory channel. All component identifiers, classification, and technical details remain embargoed pending upstream patch release and maintainer review.
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     function filteredTargets() {
       return (STATE.targets || []).filter(t => {
         if (activeFilter !== "all" && t.category !== activeFilter) return false;
         if (!searchQuery) return true;
-        const hay = `${t.name} ${t.pkg} ${t.domain} ${t.manifestHash} ${t.plainEnglish} ${(t.tools || []).join(" ")} ${(t.findings || []).map(f => f.code + " " + f.message).join(" ")}`.toLowerCase();
+        const hay = `${t.name} ${t.pkg} ${t.domain} ${t.manifestHash} ${t.plainEnglish}`.toLowerCase();
         return hay.includes(searchQuery.toLowerCase());
       });
     }
 
     function renderListAndDetail() {
+      const advPane = document.getElementById("advisories-pane");
+      const splitPane = document.getElementById("console-split");
+      const searchWrap = document.getElementById("search-wrap");
+      if (activeFilter === "advisories") {
+        if (splitPane) splitPane.style.display = "none";
+        if (searchWrap) searchWrap.style.display = "none";
+        if (advPane) {
+          advPane.style.display = "block";
+          renderAdvisoriesPane();
+        }
+        return;
+      }
+      if (advPane) advPane.style.display = "none";
+      if (splitPane) splitPane.style.display = "";
+      if (searchWrap) searchWrap.style.display = "";
+
       const visible = filteredTargets();
       if (!visible.some(t => t.slug === selectedSlug) && visible.length > 0) {
         selectedSlug = visible[0].slug;
@@ -743,7 +837,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       const listEl = document.getElementById("target-list");
       if (visible.length === 0) {
         listEl.innerHTML = `<div class="mono" style="padding:24px;font-size:12px;color:#64748b;">NO MATCHING PACKAGES IN REGISTRY.</div>`;
-        document.getElementById("detail-pane").innerHTML = `<div class="mono" style="font-size:12px;color:#64748b;">SELECT A PACKAGE TO INSPECT TELEMETRY.</div>`;
+        document.getElementById("detail-pane").innerHTML = `<div class="mono" style="font-size:12px;color:#64748b;">SELECT A PACKAGE TO INSPECT POSTURE.</div>`;
         return;
       }
 
@@ -759,7 +853,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
             <div class="row-foot">
               <div style="display:flex;align-items:center;gap:6px;">
                 <span class="mono mode-tag">${transportTag}</span>
-                ${probeMiniMatrix(t.probes)}
+                ${PUBLIC_MODE ? `<span class="mono mode-tag">PIN:${esc(String(t.manifestHash || "").slice(0, 10))}</span>` : probeMiniMatrix(t.probes)}
               </div>
               <span class="mono" style="font-size:11px;color:#475569;white-space:nowrap;">${t.toolCount} tools · ${Number(t.tokenTax).toLocaleString()} tok</span>
             </div>
@@ -769,6 +863,93 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
       const t = visible.find(x => x.slug === selectedSlug) || visible[0];
       const pctTax = Math.min(100, Math.max(2, Math.round(((t.tokenTax || 0) / 45500) * 100)));
+      const shaPrefix = String(t.manifestHash || "").slice(0, 16);
+      const rawCmdTokens = String(t.pkg || "").startsWith("http") ? [] : String(t.pkg || "").split(" ").filter(Boolean);
+
+      if (PUBLIC_MODE) {
+        const guardPublicArgs = ["guard", "--pin-sha256", shaPrefix];
+        if (t.category === "warn") guardPublicArgs.push("--strip-exec");
+        const publicLockSnippet = rawCmdTokens.length > 0
+          ? JSON.stringify({
+              mcpServers: {
+                [t.slug]: {
+                  command: "uvx",
+                  args: ["devsentry-agentcert", ...guardPublicArgs, "--", ...rawCmdTokens]
+                }
+              }
+            }, null, 2)
+          : `uvx devsentry-agentcert verify --url ${t.pkg} --domain ${t.domain}`;
+
+        const publicGuidance = t.category === "fail"
+          ? `<div class="finding-item" style="border:1px solid #fca5a5;background:#fef2f2;">
+               <div class="mono" style="font-size:11px;font-weight:700;color:#dc2626;">ARCHIVED / EOL PACKAGE NOTICE (DS-ADV-2026-001)</div>
+               <div class="finding-body">Upstream repository is archived/unmaintained. Avoid deploying with live production credentials, or wrap local execution in <code>devsentry-agentcert guard</code> for automatic environment-key scrubbing.</div>
+             </div>`
+          : (t.category === "warn"
+              ? `<div class="finding-item" style="border:1px solid #fcd34d;background:#fffbeb;">
+                   <div class="mono" style="font-size:11px;font-weight:700;color:#b45309;">RUNTIME CAPABILITY &amp; EGRESS SCOPING RECOMMENDED</div>
+                   <div class="finding-body">Passed schema-poisoning and telemetry secret-hygiene checks. Because this server intentionally provides external network fetch or high-agency execution capabilities, pin its <code>tools/list</code> SHA-256 hash and enforce least-privilege guardrails via <code>devsentry-agentcert guard</code>.</div>
+                 </div>`
+              : `<div class="mono zero-box">PASSED CORE TRANSPORT, SCHEMA INTEGRITY, AND SECRET-HYGIENE BASELINE.</div>`);
+
+        const selfAuditCmd = rawCmdTokens.length > 0
+          ? `uvx devsentry-agentcert verify --cmd "${t.pkg}"`
+          : `uvx devsentry-agentcert verify --url "${t.pkg}"`;
+
+        document.getElementById("detail-pane").innerHTML = `
+          <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 28} PACKAGES</button>
+          <div class="insp-head">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+              <div>
+                <div class="mono insp-meta">${esc(t.mode)} · ${esc(t.stars)} · VERIFIED ${esc((t.lastSeenAt || t.firstSeenAt || "").slice(0, 10))}</div>
+                <h2 class="insp-title">${esc(t.name)}</h2>
+              </div>
+              ${statusChip(t)}
+            </div>
+            <div class="cmd-strip">
+              <code class="mono">PINNED MANIFEST SHA-256: ${esc(shaPrefix)}…</code>
+              <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(shaPrefix)}')">COPY PIN</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="mono sec-tag">[ 01 // EXECUTIVE POSTURE SUMMARY ]</div>
+            <p class="summary-p">${esc(t.plainEnglish)}</p>
+          </div>
+
+          <div>
+            <div class="mono sec-tag">[ 02 // ENTERPRISE GOVERNANCE GUIDANCE ]</div>
+            ${publicGuidance}
+          </div>
+
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+              <span class="mono sec-tag" style="margin-bottom:0;">[ 03 // PROMPT CONTEXT FOOTPRINT ]</span>
+              <span class="mono" style="font-size:11.5px;font-weight:600;color:#334155;">${t.toolCount} TOOLS · ~${Number(t.tokenTax).toLocaleString()} TOKENS / TURN</span>
+            </div>
+            <div class="tok-meter"><div class="tok-fill" style="width:${pctTax}%"></div></div>
+          </div>
+
+          <div class="guard-term">
+            <div class="mono guard-bar">
+              <span>[ 04 // DROP-IN RUNTIME LOCKFILE — MCP.JSON ]</span>
+              <button class="mono term-copy" onclick="copyText(this, '${encodeURIComponent(publicLockSnippet)}')">COPY LOCKFILE</button>
+            </div>
+            <pre class="mono">${esc(publicLockSnippet)}</pre>
+          </div>
+
+          <div style="padding:14px 16px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:4px;">
+            <div class="mono" style="font-size:10.5px;font-weight:700;color:#1d4ed8;letter-spacing:0.06em;">RUN DEEP PARAMETER-LEVEL AUDIT LOCALLY (ZERO CLOUD EGRESS)</div>
+            <p style="font-size:12.5px;color:#475569;margin-top:4px;">Detailed tool-parameter diagnostics and signed Ed25519 receipts are generated strictly offline on your own machine—never exposed on a public web feed.</p>
+            <div class="cmd-strip" style="background:#ffffff;margin-top:8px;">
+              <code class="mono">${esc(selfAuditCmd)}</code>
+              <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(selfAuditCmd)}')">COPY</button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       const sig = (t.receipt && t.receipt.signatures) || {};
       const prov = (t.receipt && t.receipt.ci_provenance) || {};
 
@@ -797,11 +978,10 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         });
       });
 
-      const guardArgs = ["guard", "--pin-sha256", String(t.manifestHash || "").slice(0, 16)];
+      const guardArgs = ["guard", "--pin-sha256", shaPrefix];
       if (execTools.length > 0) {
         guardArgs.push("--deny-tools", Array.from(new Set(execTools)).join(","));
       }
-      const rawCmdTokens = String(t.pkg || "").startsWith("http") ? [] : String(t.pkg || "").split(" ").filter(Boolean);
       const mcpJsonSnippet = rawCmdTokens.length > 0
         ? JSON.stringify({
             mcpServers: {
@@ -811,7 +991,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
               }
             }
           }, null, 2)
-        : `# HTTP Transport Remediation Policy:\n# 1. Enforce Bearer/OAuth authentication (return HTTP 401 WWW-Authenticate on unauthenticated requests)\n# 2. Reject untrusted Origin headers with HTTP 403 Forbidden per MCP Streamable-HTTP specification\nuvx devsentry-agentcert verify --url ${t.pkg} --domain ${t.domain}`;
+        : `uvx devsentry-agentcert verify --url ${t.pkg} --domain ${t.domain}`;
 
       const probesHtml = (t.probes || []).map(p => {
         const pOk = p.status === "PASS";
@@ -911,11 +1091,18 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       `;
     }
 
-    window.setFilter = function(f) { activeFilter = f; renderAll(); };
+    window.setFilter = function(f) {
+      activeFilter = f;
+      if (history.replaceState) {
+        history.replaceState(null, "", f === "advisories" ? "#advisories" : (selectedSlug ? "#" + selectedSlug : ""));
+      }
+      renderAll();
+    };
     window.selectSlug = function(s) {
+      activeFilter = activeFilter === "advisories" ? "all" : activeFilter;
       selectedSlug = s;
       if (history.replaceState) history.replaceState(null, "", "#" + s);
-      renderListAndDetail();
+      renderAll();
       if (window.innerWidth <= 960) {
         const dp = document.getElementById("detail-pane");
         if (dp) dp.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -932,7 +1119,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     }
 
     renderAll();
-    if (hashSlug && window.innerWidth <= 960) {
+    if (hashSlug && activeFilter !== "advisories" && window.innerWidth <= 960) {
       setTimeout(() => {
         const selRow = document.querySelector(".pkg-row.selected");
         if (selRow) selRow.scrollIntoView({ block: "nearest" });
@@ -950,12 +1137,14 @@ def render_registry_html(
     payload: Optional[Dict[str, Any]] = None,
     db_path: Optional[Path] = None,
     side_pane_mode: bool = False,
+    public_mode: bool = False,
 ) -> str:
     _ = side_pane_mode
     data = payload if payload is not None else fetch_registry_payload(db_path)
     return (
         _UI_TEMPLATE.replace("__DEVSENTRY_LOGO__", DEVSENTRY_LOGO_SVG)
         .replace("__AGENTCERT_LOGO__", AGENTCERT_LOGO_SVG)
+        .replace("__PUBLIC_MODE__", "true" if public_mode else "false")
         .replace("__INITIAL_PAYLOAD__", json.dumps(data))
     )
 

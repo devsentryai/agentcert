@@ -87,15 +87,15 @@ uvx devsentry-agentcert serve --port 8787
 
 ---
 
-## December 2026: 30-MCP Benchmark & Security Advisories
+## December 2026: Empirical MCP Benchmark & Security Advisories
 
-We crash-tested **30 popular open-source & commercial vendor MCP servers** 100% locally (`34` longitudinal runs recorded in SQLite — live console at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)** and coordinated disclosure dossiers at **[devsentry.ai/advisories](https://devsentry.ai/advisories/)**):
+We benchmarked **30 popular open-source & commercial vendor MCP servers** 100% locally (live registry & coordinated disclosures at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)**):
 
-| Verdict | Count | Notable Real-World Findings |
+| Posture | Count | Summary |
 | :--- | :---: | :--- |
-| **Hard Fail (`CRITICAL` / `HIGH`)** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — EOL npm)**: Leaks raw `GOOGLE_MAPS_API_KEY` into MCP tool output & LLM traces on network/TLS failure (`CWE-209`).<br>• **`DS-ADV-2026-002` (`[Embargoed — Microsoft MSRC Triage]`)**: Tier-1 Browser Automation MCP in HTTP mode exposes `25` tools unauthenticated + returns `HTTP 200` on untrusted `Origin` headers (`CWE-346`).<br>• **`DS-ADV-2026-003` (`[Embargoed — GitHub GHSA Triage]`)**: Official Reference Streamable-HTTP MCP accepts arbitrary `Host` headers, enabling NeighborJack DNS-rebinding (`CWE-350`). |
-| **Pass with Advisories (`MEDIUM`)** | `10` | • **`firecrawl-mcp`** (`39` tools, `~45,218` prompt tokens, `6` unconstrained URL SSRF params).<br>• **`@supabase/mcp-server-supabase`** (`execute_sql`, `run_notebook` high-agency surfaces).<br>• **`@e2b/mcp-server`**, **`tavily-mcp`**, **`@browserbasehq/mcp-server-browserbase`**, **`@apify/actors-mcp-server`**. |
-| **Clean Tier-1 Pass (`0` Findings)** | `17` | • **`@upstash/context7-mcp` (`--transport http`)**: Gold-standard fail-closed `HTTP 401` (`WWW-Authenticate: Bearer`) by default.<br>• **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`server-perplexity-ask`**, **`@modelcontextprotocol/server-github`**, **`server-gitlab`**, **`server-slack`**, **`server-filesystem`**, **`server-memory`**, **`mcp-server-git`**. |
+| **Verified Baseline** | `17` | • **`@upstash/context7-mcp`**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`server-perplexity-ask`**, **`@modelcontextprotocol/server-github`**, **`server-gitlab`**, **`server-slack`**, **`server-filesystem`**, **`server-memory`**, **`mcp-server-git`**. |
+| **Runtime Scoping Advised** | `10` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
+| **Coordinated Disclosures** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — Archived/EOL npm)**: Credential reflection in network-failure error output (`CWE-209`).<br>• **`DS-ADV-2026-002` & `DS-ADV-2026-003` (`[Active Vendor CVD Embargo]`)**: All vendor, package, classification, and reproduction details withheld pending upstream patch release and vendor pre-publication review. |
 
 ---
 
