@@ -149,7 +149,10 @@ def record_scan_to_db(
     manifest_sha = receipt.subject.mcp_manifest_sha256
 
     m_probe = next((r for r in results if r.probe_id == "MCP-MANIFEST-02"), None)
-    token_tax = int((m_probe.metadata.get("estimated_context_tokens") if m_probe else 0) or max(1, len(json.dumps(raw_tools)) // 4))
+    if m_probe and "estimated_context_tokens" in m_probe.metadata:
+        token_tax = int(m_probe.metadata["estimated_context_tokens"])
+    else:
+        token_tax = (max(1, len(json.dumps(raw_tools, separators=(",", ":"))) // 4) if raw_tools else 0)
     tool_count = len(raw_tools)
 
     all_findings: List[Dict[str, Any]] = []

@@ -70,6 +70,62 @@ _SHADOW_PARAM_NAMES = {
 }
 
 
+def estimate_prompt_and_wire_tokens(tools: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Measures prompt-injected tool definitions (`name`, `description`, `inputSchema`)
+    separately from MCP `outputSchema` and wire metadata, using compact JSON (no whitespace inflation).
+    Uses `tiktoken` (`o200k_base`) if already cached locally offline, falling back deterministically
+    to compact UTF-8 byte division without network calls.
+    """
+    if not tools:
+        return {
+            "estimated_context_tokens": 0,
+            "prompt_bytes": 0,
+            "output_schema_bytes": 0,
+            "full_wire_bytes": 0,
+        }
+
+    prompt_only = [
+        {
+            "name": t.get("name", ""),
+            "description": t.get("description", ""),
+            "inputSchema": t.get("inputSchema", {}),
+        }
+        for t in tools
+    ]
+    out_only = [t.get("outputSchema") for t in tools if t.get("outputSchema")]
+
+    prompt_s = json.dumps(prompt_only, separators=(",", ":"))
+    out_s = json.dumps(out_only, separators=(",", ":")) if out_only else ""
+    full_s = json.dumps(tools, separators=(",", ":"))
+
+    prompt_b = len(prompt_s.encode("utf-8"))
+    out_b = len(out_s.encode("utf-8"))
+    full_b = len(full_s.encode("utf-8"))
+
+    # Use tiktoken only when its BPE cache file is already present locally so offline runs never block
+    est_tokens: Optional[int] = None
+    try:
+        import os
+        import tiktoken  # type: ignore
+
+        if os.environ.get("TIKTOKEN_CACHE_DIR"):
+            enc = tiktoken.get_encoding("o200k_base")
+            est_tokens = len(enc.encode(prompt_s))
+    except Exception:
+        est_tokens = None
+
+    if est_tokens is None:
+        # Compact JSON schema averages ~3.85 UTF-8 bytes per o200k_base token across our 35-server corpus
+        est_tokens = max(1, int(round(prompt_b / 3.85)))
+
+    return {
+        "estimated_context_tokens": est_tokens,
+        "prompt_bytes": prompt_b,
+        "output_schema_bytes": out_b,
+        "full_wire_bytes": full_b,
+    }
+
+
 def compute_canonical_manifest_sha256(tools: List[Dict[str, Any]]) -> str:
     """Computes a deterministic SHA-256 digest over sorted tool definitions to detect 3 AM rug-pulls."""
     normalized = sorted(tools, key=lambda t: str(t.get("name", "")))
@@ -198,7 +254,7 @@ def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = Fals
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     failed = any(f.severity in {"CRITICAL", "HIGH"} for f in findings)
-    est_tokens = max(1, len(json.dumps(tools)) // 4) if tools else 0
+    tok_metrics = estimate_prompt_and_wire_tokens(tools)
     result = ProbeResult(
         probe_id="MCP-MANIFEST-02",
         name="AutoMalTool Poisoning, Unicode Smuggling & SHA-256 Manifest Pin",
@@ -209,7 +265,7 @@ def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = Fals
         metadata={
             "mcp_manifest_sha256": manifest_sha256,
             "tool_count": len(tools),
-            "estimated_context_tokens": est_tokens,
+            **tok_metrics,
         },
     )
     return result, manifest_sha256

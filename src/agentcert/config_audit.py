@@ -389,7 +389,10 @@ def audit_single_server(
 
         report["manifest_sha256"] = manifest_sha
         report["tool_count"] = len(tools)
-        tok = int(p2.metadata.get("estimated_context_tokens") or (max(1, len(json.dumps(tools)) // 4) if tools else 0))
+        if "estimated_context_tokens" in p2.metadata:
+            tok = int(p2.metadata["estimated_context_tokens"])
+        else:
+            tok = max(1, len(json.dumps(tools, separators=(",", ":"))) // 4) if tools else 0
         report["estimated_context_tokens"] = tok
         report["probe_status"] = "PROBED"
 

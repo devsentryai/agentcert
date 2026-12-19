@@ -575,6 +575,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         <a href="/">Overview</a>
         <a href="/platform/">DevSentry Core</a>
         <a href="/agentcert/" class="active">AgentCert</a>
+        <a href="/research/mcp-token-tax-and-schema-drift/">Research</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GitHub</a>
         <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
       </div>
