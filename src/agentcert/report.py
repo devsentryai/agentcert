@@ -18,7 +18,15 @@ def write_html_report(receipt: AgentCertReceipt, results: List[ProbeResult], out
 
     probe_cards = []
     for r in results:
-        status_color = "#166534" if r.status == "PASS" else "#991b1b"
+        if r.status == "PASS":
+            status_color = "#166534"
+            status_label = "PASS"
+        elif r.status == "SKIPPED_TIER_1":
+            status_color = "#64748b"
+            status_label = "SKIPPED (N/A)"
+        else:
+            status_color = "#991b1b"
+            status_label = "FAIL"
         findings_html = ""
         if r.findings:
             items = []
@@ -33,7 +41,7 @@ def write_html_report(receipt: AgentCertReceipt, results: List[ProbeResult], out
             f'<div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:10px;">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;">'
             f'<strong>{html.escape(r.probe_id)} — {html.escape(r.name)}</strong>'
-            f'<span style="color:{status_color};font-weight:700;font-size:13px;">{html.escape(r.status)} ({r.duration_ms}ms)</span>'
+            f'<span style="color:{status_color};font-weight:700;font-size:13px;">{html.escape(status_label)} ({r.duration_ms}ms)</span>'
             f'</div>{findings_html}</div>'
         )
 
@@ -62,7 +70,7 @@ def write_html_report(receipt: AgentCertReceipt, results: List[ProbeResult], out
   {"".join(probe_cards)}
   <h2 style="font-size:15px;margin:18px 0 8px;">Pinned MCP Tool Manifest ({len(receipt.subject.tool_names)} tools)</h2>
   <div>{tools_pills}</div>
-  <h2 style="font-size:15px;margin:18px 0 8px;">Cryptographic Proof (/.well-known/agentcert.json)</h2>
+  <h2 style="font-size:15px;margin:18px 0 8px;">Cryptographic Proof (/.well-known/agentcert.json — Self-Signed Unless Issuer Key Is Pinned)</h2>
   <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;font-family:monospace;font-size:12px;word-break:break-all;">
     <div><strong>Manifest SHA-256:</strong> {html.escape(receipt.subject.mcp_manifest_sha256)}</div>
     <div><strong>Payload SHA-256:</strong> {html.escape(sig.payload_sha256 if sig else '')}</div>

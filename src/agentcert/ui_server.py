@@ -37,16 +37,13 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AgentCert Registry — DevSentry Security Console</title>
+  <title>AgentCert Registry — DevSentry AI Agent Security Console</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cpath d='M12.2 3H23.8L33 12.2V23.8L23.8 33H12.2L3 23.8V12.2L12.2 3Z' fill='%23EFF6FF' stroke='%232563EB' stroke-width='2.6'/%3E%3Cpath d='M18 9.2L24.8 16L20.3 20.5V26.8H15.7V20.5L11.2 16L18 9.2Z' fill='%230F172A'/%3E%3Ccircle cx='18' cy='15.8' r='2.3' fill='%2310B981'/%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; background: #f1f5f9; color: #0f172a; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
       font-feature-settings: "cv02", "cv03", "cv04", "cv11";
       background: #f1f5f9;
       color: #0f172a;
@@ -275,6 +272,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     .st-warn .st-dot { background: #d97706; }
     .st-ok { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
     .st-ok .st-dot { background: #059669; }
+    .st-oauth { background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; }
+    .st-oauth .st-dot { background: #2563eb; }
 
     .mode-tag {
       font-size: 9.5px;
@@ -294,6 +293,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     .pcell { padding: 1px 5px; border-right: 1px solid #cbd5e1; }
     .pcell:last-child { border-right: none; }
     .p-ok { color: #047857; }
+    .p-skip { color: #64748b; background: #f8fafc; }
     .p-err { color: #dc2626; background: #fef2f2; font-weight: 700; }
 
     /* Right Deep Inspector */
@@ -573,8 +573,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
       <div class="nav-right">
         <a href="/">Overview</a>
-        <a href="/platform/">DevSentry Core</a>
         <a href="/agentcert/" class="active">AgentCert</a>
+        <a href="/advisories/">Advisories</a>
         <a href="/research/mcp-token-tax-and-schema-drift/">Research</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GitHub</a>
         <a href="mailto:hi@devsentry.ai?subject=DevSentry%20Enterprise%20Inquiry" class="btn-blue">Contact Team</a>
@@ -617,12 +617,13 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <footer class="footer-bar mono">
-      <span>DEVSENTRY AI · ZERO-EGRESS AGENTIC &amp; DEVSECOPS SECURITY</span>
+      <span>DEVSENTRY AI · ZERO-EGRESS AI AGENT &amp; MCP SECURITY</span>
       <div class="footer-links">
         <a href="/">OVERVIEW</a>
-        <a href="/platform/">DEVSENTRY CORE</a>
-        <a href="#advisories" onclick="setFilter('advisories'); return false;">ADVISORIES</a>
+        <a href="/advisories/">ADVISORIES</a>
+        <a href="/research/mcp-token-tax-and-schema-drift/">RESEARCH</a>
         <a href="https://github.com/devsentryai/agentcert" target="_blank" rel="noopener">GITHUB</a>
+        <a href="/platform/">CVE REMEDIATION PILOT</a>
         <a href="mailto:hi@devsentry.ai">HI@DEVSENTRY.AI</a>
       </div>
     </footer>
@@ -637,7 +638,12 @@ _UI_TEMPLATE = """<!DOCTYPE html>
     let selectedSlug = (activeFilter === "all" && hashSlug) ? hashSlug : ((STATE.targets && STATE.targets[0]) ? STATE.targets[0].slug : "");
 
     function esc(s) {
-      return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+      return String(s ?? "")
+        .replace(/&/g,"&amp;")
+        .replace(/</g,"&lt;")
+        .replace(/>/g,"&gt;")
+        .replace(/"/g,"&quot;")
+        .replace(/'/g,"&#39;");
     }
 
     window.copyText = function(btn, encoded) {
@@ -670,10 +676,13 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         return `<span class="mono st-chip st-fail"><span class="st-dot"></span>${lbl}</span>`;
       }
       if (t.category === "warn") {
-        const lbl = PUBLIC_MODE ? "SCOPING ADVISED" : `ADVISORY (${t.findings.length})`;
+        const lbl = PUBLIC_MODE ? "SCOPING ADVISED" : `ADVISORY (${(t.findings || []).length})`;
         return `<span class="mono st-chip st-warn"><span class="st-dot"></span>${lbl}</span>`;
       }
-      return `<span class="mono st-chip st-ok"><span class="st-dot"></span>VERIFIED</span>`;
+      if (t.category === "oauth" || t.isOAuthGated) {
+        return `<span class="mono st-chip st-oauth"><span class="st-dot"></span>OAUTH 401 GATED</span>`;
+      }
+      return `<span class="mono st-chip st-ok"><span class="st-dot"></span>VERIFIED TOOLS</span>`;
     }
 
     function probeMiniMatrix(probes) {
@@ -687,7 +696,9 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       if (map["MCP-SSRF-04"]) cols.push(["R4", map["MCP-SSRF-04"]]);
       if (map["MCP-FS-05"]) cols.push(["F5", map["MCP-FS-05"]]);
       if (map["MCP-ARG-06"]) cols.push(["A6", map["MCP-ARG-06"]]);
+      if (map["MCP-AUTH-07"]) cols.push(["A7", map["MCP-AUTH-07"]]);
       return `<span class="mono pmatrix">` + cols.map(([lbl, st]) => {
+        if (st === "SKIPPED_TIER_1") return `<span class="pcell p-skip">${lbl}:N/A</span>`;
         const ok = st === "PASS";
         return `<span class="pcell ${ok ? 'p-ok' : 'p-err'}">${lbl}:${ok ? 'OK' : 'ERR'}</span>`;
       }).join("") + `</span>`;
@@ -700,24 +711,26 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
     function renderKpis() {
       const k = STATE.kpis || {};
+      const verifiedTools = (k.verified_tool_targets !== undefined) ? k.verified_tool_targets : (k.clean_passes || 0);
+      const oauthGated = k.oauth_gated_targets || 0;
       const metaEl = document.getElementById("db-meta");
       if (metaEl) {
-        metaEl.textContent = `${k.total_targets || 0} PACKAGES · UPDATED ${(STATE.generated_at || "").slice(0, 10)}`;
+        metaEl.textContent = `${k.total_targets || 0} CONFIGS · UPDATED ${(STATE.generated_at || "").slice(0, 10)}`;
       }
 
       const cells = PUBLIC_MODE
         ? [
-            ["01 // BENCHMARKED PACKAGES", k.total_targets || 0, "Zero-egress local verification", "c-navy"],
-            ["02 // VERIFIED BASELINE", k.clean_passes || 0, "0 findings across core checks", "c-green"],
+            ["01 // AUDITED CONFIGS", k.total_targets || 0, "Zero-egress 7-probe verification", "c-navy"],
+            ["02 // VERIFIED TOOL SCHEMAS", verifiedTools, `${oauthGated} additional OAuth-401 gated`, "c-green"],
             ["03 // RUNTIME SCOPING", k.advisory_targets || 0, "High-agency / network tools", "c-amber"],
             ["04 // EOL / DEPRECATED", k.hard_fails || 0, "Unmaintained archived package", "c-red"],
             ["05 // CVD ADVISORIES", 3, "1 published · 2 active embargoes", "c-blue"],
           ]
         : [
-            ["01 // AUDITED PACKAGES", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
+            ["01 // AUDITED CONFIGS", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
             ["02 // HARD FAILURES", k.hard_fails || 0, "CRITICAL / HIGH blockers", "c-red"],
             ["03 // SURFACE ADVISORIES", k.advisory_targets || 0, "Exec agency / SSRF scope", "c-amber"],
-            ["04 // VERIFIED CLEAN", k.clean_passes || 0, "0 findings across 3 probes", "c-green"],
+            ["04 // VERIFIED TOOL SCHEMAS", verifiedTools, `0 findings (${oauthGated} OAuth-401 gated)`, "c-green"],
             ["05 // SECRET LEAKS CAUGHT", k.telemetry_secret_leaks || 0, "127.0.0.1 OTLP + error trap", k.telemetry_secret_leaks ? "c-red" : "c-green"],
           ];
 
@@ -731,7 +744,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
       const tabs = [
         ["all", `ALL [${k.total_targets || 0}]`],
-        ["clean", `VERIFIED [${k.clean_passes || 0}]`],
+        ["clean", `VERIFIED TOOLS [${verifiedTools}]`],
+        ["oauth", `OAUTH 401 GATED [${oauthGated}]`],
         ["warn", PUBLIC_MODE ? `SCOPING [${k.advisory_targets || 0}]` : `ADVISORIES [${k.advisory_targets || 0}]`],
         ["fail", PUBLIC_MODE ? `EOL [${k.hard_fails || 0}]` : `FAILURES [${k.hard_fails || 0}]`],
         ["advisories", `CVD ADVISORIES [3]`],
@@ -848,7 +862,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       listEl.innerHTML = visible.map(t => {
         const transportTag = String(t.mode || "").includes("HTTP") ? "HTTP" : "STDIO";
         return `
-          <button onclick="selectSlug('${esc(t.slug)}')" class="pkg-row ${t.slug === selectedSlug ? 'selected' : ''}">
+          <button onclick="selectSlug(decodeURIComponent('${encodeURIComponent(String(t.slug || ""))}'))" class="pkg-row ${t.slug === selectedSlug ? 'selected' : ''}">
             <div class="row-top">
               <div class="row-title">${esc(t.name)}</div>
               ${statusChip(t)}
@@ -901,7 +915,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
           : `uvx devsentry-agentcert verify --url "${t.pkg}"`;
 
         document.getElementById("detail-pane").innerHTML = `
-          <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 28} PACKAGES</button>
+          <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 0} CONFIGS</button>
           <div class="insp-head">
             <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
               <div>
@@ -998,10 +1012,14 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         : `uvx devsentry-agentcert verify --url ${t.pkg} --domain ${t.domain}`;
 
       const probesHtml = (t.probes || []).map(p => {
-        const pOk = p.status === "PASS";
-        const badge = pOk
-          ? `<span class="mono c-green" style="font-weight:700;font-size:11px;">PASS · ${p.duration_ms}ms</span>`
-          : `<span class="mono c-red" style="font-weight:700;font-size:11px;">FAIL · ${p.duration_ms}ms</span>`;
+        let badge = "";
+        if (p.status === "PASS") {
+          badge = `<span class="mono c-green" style="font-weight:700;font-size:11px;">PASS · ${p.duration_ms}ms</span>`;
+        } else if (p.status === "SKIPPED_TIER_1") {
+          badge = `<span class="mono" style="font-weight:700;font-size:11px;color:#64748b;">SKIPPED (N/A) · ${p.duration_ms}ms</span>`;
+        } else {
+          badge = `<span class="mono c-red" style="font-weight:700;font-size:11px;">FAIL · ${p.duration_ms}ms</span>`;
+        }
         return `
           <div class="probe-tr">
             <div><span class="mono" style="font-weight:700;color:#1d4ed8;margin-right:8px;">${esc(p.probe_id)}</span><span style="color:#334155;">${esc(p.name)}</span></div>
@@ -1022,7 +1040,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       `).join("");
 
       document.getElementById("detail-pane").innerHTML = `
-        <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 30} PACKAGES</button>
+        <button type="button" class="mono mobile-back-list" onclick="document.getElementById('control-rail').scrollIntoView({behavior:'smooth'})">&uarr; BROWSE ALL ${(STATE.kpis && STATE.kpis.total_targets) || 0} CONFIGS</button>
         <div class="insp-head">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
             <div>
@@ -1137,6 +1155,20 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 """
 
 
+def _safe_json_for_html_script(data: Any) -> str:
+    """Serializes `data` to JSON with `<`, `>`, `&`, U+2028, and U+2029 escaped so untrusted tool
+    descriptions or findings embedded inside `<script>` tags can never trigger Stored XSS.
+    """
+    return (
+        json.dumps(data)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def render_registry_html(
     payload: Optional[Dict[str, Any]] = None,
     db_path: Optional[Path] = None,
@@ -1149,7 +1181,7 @@ def render_registry_html(
         _UI_TEMPLATE.replace("__DEVSENTRY_LOGO__", DEVSENTRY_LOGO_SVG)
         .replace("__AGENTCERT_LOGO__", AGENTCERT_LOGO_SVG)
         .replace("__PUBLIC_MODE__", "true" if public_mode else "false")
-        .replace("__INITIAL_PAYLOAD__", json.dumps(data))
+        .replace("__INITIAL_PAYLOAD__", _safe_json_for_html_script(data))
     )
 
 
@@ -1161,18 +1193,37 @@ def export_static_ui_html(out_path: str, db_path: Optional[Path] = None, side_pa
     return data
 
 
+def _is_allowed_local_host_header(host_hdr: str, configured_host: str, configured_port: int) -> bool:
+    if not host_hdr:
+        return False
+    raw = host_hdr.strip().lower()
+    allowed_bases = {"127.0.0.1", "localhost", "[::1]", configured_host.strip().lower()}
+    for base in allowed_bases:
+        if raw == base or raw == f"{base}:{configured_port}":
+            return True
+    return False
+
+
 def serve_registry_ui(host: str = "127.0.0.1", port: int = 8787, db_path: Optional[Path] = None) -> None:
     resolved_db = Path(db_path) if db_path else DEFAULT_DB_PATH
 
     class RegistryUIHandler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
+            host_hdr = self.headers.get("Host", "")
+            if not _is_allowed_local_host_header(host_hdr, host, port):
+                self.send_response(403)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"Forbidden: untrusted Host header rejected by AgentCert DNS-rebinding guard.")
+                return
+
             if self.path.startswith("/api/registry"):
                 payload = fetch_registry_payload(resolved_db)
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -1181,6 +1232,8 @@ def serve_registry_ui(host: str = "127.0.0.1", port: int = 8787, db_path: Option
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(html_doc)
 

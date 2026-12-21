@@ -1,5 +1,5 @@
 name: "AgentCert Zero-Egress AI & MCP Crash-Test"
-description: "Runs deterministic AI/MCP infrastructure exploit probes locally in CI and emits an OIDC-bound /.well-known/agentcert.json receipt."
+description: "Runs deterministic AI/MCP infrastructure exploit probes locally in CI and emits a signed /.well-known/agentcert.json receipt."
 inputs:
   url:
     description: "Target HTTP/SSE MCP endpoint URL (optional if cmd is provided)"
@@ -12,18 +12,40 @@ inputs:
   domain:
     description: "Vendor domain for the trust receipt"
     required: true
+  visibility:
+    description: "Repository visibility tier ('public', 'private', or 'local')"
+    required: false
+    default: "public"
+  out:
+    description: "Output receipt file path (preferred alias)"
+    required: false
+    default: ""
   output:
-    description: "Output receipt file path"
+    description: "Output receipt file path (backward-compatible alias for out)"
     required: false
     default: ".well-known/agentcert.json"
 runs:
   using: "composite"
   steps:
-    - name: Install uv & Run AgentCert
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install & Run AgentCert
       shell: bash
+      env:
+        AGENTCERT_ACTION_PATH: ${{ github.action_path }}
+        INPUT_DOMAIN: ${{ inputs.domain }}
+        INPUT_VISIBILITY: ${{ inputs.visibility }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_CMD: ${{ inputs.cmd }}
       run: |
-        pip install -q "${{ github.action_path }}"
-        ARGS=(verify --domain "${{ inputs.domain }}" --out "${{ inputs.output }}" --attest-oidc)
-        if [ -n "${{ inputs.url }}" ]; then ARGS+=(--url "${{ inputs.url }}"); fi
-        if [ -n "${{ inputs.cmd }}" ]; then ARGS+=(--cmd "${{ inputs.cmd }}"); fi
+        set -euo pipefail
+        python -m pip install -q "${AGENTCERT_ACTION_PATH}"
+        OUT_PATH="${INPUT_OUT:-${INPUT_OUTPUT:-.well-known/agentcert.json}}"
+        ARGS=(verify --domain "${INPUT_DOMAIN}" --visibility "${INPUT_VISIBILITY}" --out "${OUT_PATH}" --attest-oidc)
+        if [ -n "${INPUT_URL}" ]; then ARGS+=(--url "${INPUT_URL}"); fi
+        if [ -n "${INPUT_CMD}" ]; then ARGS+=(--cmd "${INPUT_CMD}"); fi
         agentcert "${ARGS[@]}"

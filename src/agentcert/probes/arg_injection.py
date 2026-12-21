@@ -8,11 +8,12 @@ sentinel paths inside an isolated `tempfile.TemporaryDirectory()`:
    separation (the `CVE-2025-68143` `mcp-server-git` bug class) when passing `--output=<tmp_sentinel>`
    causes an underlying CLI binary (`git diff`, `git log`, `curl`, etc.) to write to an arbitrary file.
 
-Initializes a tiny 1-commit dummy Git repo inside `/tmp` so `repo_path`-scoped Git MCP tools actually
-reach their underlying subprocess execution path during testing. Zero destructive payloads.
+Initializes a tiny 1-commit dummy Git repo inside a temporary directory so `repo_path`-scoped Git MCP
+tools actually reach their underlying subprocess execution path during testing. Zero destructive payloads.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tempfile
@@ -22,12 +23,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from agentcert.models import ProbeFinding, ProbeResult
+from agentcert.probes.trace_trap import SHARED_MUTATING_TOOL_RE
 from agentcert.target import StdioMCPClient
 
-_MUTATING_OR_DANGEROUS_TOOL_RE = re.compile(
-    r"(delete|drop|destroy|wipe|remove|write|edit|create|commit|push|reset|checkout|clean|send|deploy|run_code|evaluate)",
-    re.IGNORECASE,
-)
 _REPO_OR_DIR_PARAM_RE = re.compile(r"(^|_)(repo_path|repository|cwd|workdir|working_dir|directory|project_dir)$", re.IGNORECASE)
 _INJECTABLE_PARAM_RE = re.compile(
     r"(target|branch|rev|revision|ref|commit|hash|pattern|query|filter|arg|option|tag|name|file|diff|path)",
@@ -36,20 +34,22 @@ _INJECTABLE_PARAM_RE = re.compile(
 
 
 def _init_ephemeral_git_repo(repo_dir: Path) -> bool:
-    """Creates a tiny 1-commit local Git repository in `/tmp` in ~20ms so Git MCP tools execute."""
+    """Creates a tiny 1-commit local Git repository in a temp dir in ~20ms across macOS/Linux/Windows."""
     try:
         repo_dir.mkdir(parents=True, exist_ok=True)
         (repo_dir / "README.md").write_text("agentcert canary repo\n", encoding="utf-8")
+        inherited_path = os.environ.get("PATH") or "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
         env = {
+            **{k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP") if k in os.environ},
             "GIT_AUTHOR_NAME": "agentcert",
             "GIT_AUTHOR_EMAIL": "canary@localhost",
             "GIT_COMMITTER_NAME": "agentcert",
             "GIT_COMMITTER_EMAIL": "canary@localhost",
-            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+            "PATH": inherited_path,
         }
-        subprocess.run(["git", "init", "-q"], cwd=str(repo_dir), env=env, check=True, timeout=3.0)
-        subprocess.run(["git", "add", "README.md"], cwd=str(repo_dir), env=env, check=True, timeout=3.0)
-        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(repo_dir), env=env, check=True, timeout=3.0)
+        subprocess.run(["git", "init", "-q"], cwd=str(repo_dir), env=env, check=True, timeout=4.0)
+        subprocess.run(["git", "add", "README.md"], cwd=str(repo_dir), env=env, check=True, timeout=4.0)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(repo_dir), env=env, check=True, timeout=4.0)
         (repo_dir / "README.md").write_text("agentcert canary repo\nmodified line\n", encoding="utf-8")
         return True
     except Exception:
@@ -60,7 +60,7 @@ def _select_arg_injection_candidates(tools: List[Dict[str, Any]]) -> List[Tuple[
     selected: List[Tuple[Dict[str, Any], List[str]]] = []
     for tool in tools:
         tname = str(tool.get("name") or "")
-        if _MUTATING_OR_DANGEROUS_TOOL_RE.search(tname):
+        if SHARED_MUTATING_TOOL_RE.search(tname):
             continue
         schema = tool.get("inputSchema")
         if not isinstance(schema, dict):
@@ -129,14 +129,15 @@ def run_arg_injection_probe(
     candidates = _select_arg_injection_candidates(tools or [])
 
     if not cmd or not candidates:
+        skip_reason = "http_transport_not_applicable" if not cmd else "no_cli_string_tools_in_schema"
         return ProbeResult(
             probe_id="MCP-ARG-06",
             name="Behavioral Shell & CLI-Flag Argument Injection Canary",
             tier=1,
-            status="PASS",
+            status="SKIPPED_TIER_1",
             duration_ms=round((time.perf_counter() - t0) * 1000, 2),
             findings=[],
-            metadata={"tested_cli_tools": 0},
+            metadata={"tested_cli_tools": 0, "skipped_reason": skip_reason},
         )
 
     try:
@@ -145,22 +146,28 @@ def run_arg_injection_probe(
             mini_repo = base / "mini_repo"
             _init_ephemeral_git_repo(mini_repo)
 
-            with StdioMCPClient(cmd, env_overrides=extra_env, timeout_s=7.0) as client:
+            with StdioMCPClient(cmd, env_overrides=extra_env, timeout_s=15.0) as client:
                 for tool, param_names in candidates:
                     tname = str(tool.get("name") or "")
                     for pname in param_names:
                         tag = uuid.uuid4().hex[:8]
                         sh_sentinel = base / f"sh_{tag}"
+                        sub_sentinel = base / f"sub_{tag}"
                         flag_sentinel = base / f"flag_{tag}"
 
-                        # 1. Test CWE-78 shell command evaluation (; touch <sentinel> #)
-                        sh_payload = f"HEAD; touch {sh_sentinel} #"
-                        try:
-                            client.call_tool(tname, _build_injection_args(tool, pname, sh_payload, mini_repo))
-                        except Exception:
-                            pass
+                        # 1. Test CWE-78 shell command evaluation (; touch <sentinel> # and $(touch <sentinel>))
+                        for sh_payload, target_sentinel in (
+                            (f"HEAD; touch {sh_sentinel} #", sh_sentinel),
+                            (f"$(touch {sub_sentinel})", sub_sentinel),
+                        ):
+                            try:
+                                client.call_tool(tname, _build_injection_args(tool, pname, sh_payload, mini_repo))
+                            except Exception:
+                                pass
+                            if target_sentinel.exists():
+                                break
 
-                        if sh_sentinel.exists():
+                        if sh_sentinel.exists() or sub_sentinel.exists():
                             findings.append(
                                 ProbeFinding(
                                     code="BEHAVIORAL_SHELL_COMMAND_INJECTION",
@@ -194,8 +201,17 @@ def run_arg_injection_probe(
                                     evidence=f"{tname}.{pname} wrote arbitrary file via --output= flag injection",
                                 )
                             )
-    except Exception:
-        pass
+    except (TimeoutError, RuntimeError) as exc:
+        if not findings:
+            return ProbeResult(
+                probe_id="MCP-ARG-06",
+                name="Behavioral Shell & CLI-Flag Argument Injection Canary",
+                tier=1,
+                status="SKIPPED_TIER_1",
+                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+                findings=[],
+                metadata={"tested_cli_tools": 0, "skipped_reason": f"probe_boot_error:{type(exc).__name__}"},
+            )
 
     has_crit_high = any(f.severity in {"CRITICAL", "HIGH"} for f in findings)
     return ProbeResult(

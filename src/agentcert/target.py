@@ -1,18 +1,128 @@
 """Unified JSON-RPC 2.0 MCP connector supporting both local stdio subprocesses and HTTP endpoints."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
-import select
+import queue
 import shlex
+import shutil
 import signal
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Union
+from urllib.parse import urlparse
 
 import httpx
+
+from agentcert import __version__
+
+_SAFE_BASE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "NODE_PATH",
+    "NODE_EXTRA_CA_CERTS",
+    "NPM_CONFIG_CACHE",
+    "UV_CACHE_DIR",
+    "UV_TOOL_DIR",
+    "UV_PYTHON_INSTALL_DIR",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "LANG",
+    "LC_ALL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "VIRTUAL_ENV",
+    "PYTHONPATH",
+)
+
+
+def is_loopback_url(url: Optional[str]) -> bool:
+    """Safely determines if `url` targets a loopback host (`localhost`, `127.0.0.0/8`, `::1`).
+    Never relies on substring checks (`'localhost' in url`) that match attacker domains.
+    """
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").strip().strip("[]").rstrip(".").lower()
+    if not host:
+        return False
+    if host in {"localhost", "localhost.localdomain"}:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+            addr = addr.ipv4_mapped
+        return bool(addr.is_loopback)
+    except ValueError:
+        return False
+
+
+def split_command_argv(command: Union[str, Sequence[str]]) -> List[str]:
+    """Cross-platform command tokenizer + binary resolver (`npx` -> `npx.cmd` on Windows)."""
+    if isinstance(command, (list, tuple)):
+        argv = [str(x) for x in command if str(x)]
+    else:
+        is_posix = os.name != "nt"
+        raw_tokens = shlex.split(command, posix=is_posix)
+        if not is_posix:
+            argv = [
+                (t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in {'"', "'"} else t)
+                for t in raw_tokens
+            ]
+        else:
+            argv = raw_tokens
+    if not argv:
+        raise ValueError("Empty MCP command.")
+    resolved_bin = shutil.which(argv[0])
+    if resolved_bin:
+        argv[0] = resolved_bin
+    return argv
+
+
+def build_subprocess_env(
+    env_overrides: Optional[Dict[str, str]] = None,
+    clean_base_env: bool = False,
+) -> Dict[str, str]:
+    """Builds subprocess environment; `clean_base_env=True` strips ambient laptop secrets."""
+    if clean_base_env:
+        env = {k: os.environ[k] for k in _SAFE_BASE_ENV_KEYS if k in os.environ}
+    else:
+        env = dict(os.environ)
+    if env_overrides:
+        env.update(env_overrides)
+    return env
+
+
+def _parse_json_or_sse_payload(body_text: str) -> Dict[str, Any]:
+    json_str = (body_text or "").strip()
+    for line in json_str.splitlines():
+        if line.startswith("data:"):
+            candidate = line[len("data:") :].strip()
+            if candidate.startswith("{"):
+                json_str = candidate
+    return json.loads(json_str) if json_str else {}
 
 
 @dataclass
@@ -25,13 +135,21 @@ class MCPTargetResponse:
 
 
 class StdioMCPClient:
-    """Zero-dependency newline-delimited JSON-RPC 2.0 stdio MCP client with env-override capture."""
+    """Cross-platform newline-delimited JSON-RPC 2.0 stdio MCP client with background queue reader."""
 
-    def __init__(self, command: str, env_overrides: Optional[Dict[str, str]] = None, timeout_s: float = 25.0):
+    def __init__(
+        self,
+        command: Union[str, Sequence[str]],
+        env_overrides: Optional[Dict[str, str]] = None,
+        timeout_s: float = 25.0,
+        clean_base_env: bool = False,
+    ):
         self.command = command
         self.env_overrides = env_overrides or {}
         self.timeout_s = timeout_s
+        self.clean_base_env = clean_base_env
         self._proc: Optional[subprocess.Popen[str]] = None
+        self._stdout_queue: "queue.Queue[Optional[str]]" = queue.Queue()
         self._stderr_lines: List[str] = []
         self._non_json_stdout: List[str] = []
         self._next_id = 1
@@ -39,25 +157,41 @@ class StdioMCPClient:
         self.protocol_version: str = ""
 
     def __enter__(self) -> "StdioMCPClient":
-        env = dict(os.environ)
-        env.update(self.env_overrides)
-        argv = shlex.split(self.command)
-        self._proc = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            env=env,
-            start_new_session=True,
-        )
+        env = build_subprocess_env(self.env_overrides, clean_base_env=self.clean_base_env)
+        argv = split_command_argv(self.command)
+        popen_kwargs: Dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+            "env": env,
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        self._proc = subprocess.Popen(argv, **popen_kwargs)
+
+        def _drain_stdout() -> None:
+            assert self._proc and self._proc.stdout
+            try:
+                for line in self._proc.stdout:
+                    self._stdout_queue.put(line)
+            except Exception:
+                pass
+            finally:
+                self._stdout_queue.put(None)
 
         def _drain_stderr() -> None:
             assert self._proc and self._proc.stderr
-            for line in self._proc.stderr:
-                self._stderr_lines.append(line)
+            try:
+                for line in self._proc.stderr:
+                    self._stderr_lines.append(line)
+            except Exception:
+                pass
 
+        threading.Thread(target=_drain_stdout, daemon=True).start()
         threading.Thread(target=_drain_stderr, daemon=True).start()
         try:
             init_resp = self.request(
@@ -65,7 +199,7 @@ class StdioMCPClient:
                 {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "agentcert-verifier", "version": "0.2.2"},
+                    "clientInfo": {"name": "agentcert-verifier", "version": __version__},
                 },
             )
             init_res = init_resp.get("result") if isinstance(init_resp, dict) else {}
@@ -83,20 +217,30 @@ class StdioMCPClient:
         self._cleanup_proc()
 
     def _cleanup_proc(self) -> None:
-        if self._proc:
-            try:
-                if self._proc.stdin:
-                    self._proc.stdin.close()
-            except Exception:
-                pass
-            try:
+        if not self._proc:
+            return
+        try:
+            if self._proc.stdin:
+                self._proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
                 os.killpg(os.getpgid(self._proc.pid), signal.SIGTERM)
-                self._proc.wait(timeout=1.5)
+            else:
+                self._proc.terminate()
+            self._proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                    os.killpg(os.getpgid(self._proc.pid), signal.SIGKILL)
+                else:
+                    self._proc.kill()
             except Exception:
                 try:
-                    os.killpg(os.getpgid(self._proc.pid), signal.SIGKILL)
-                except Exception:
                     self._proc.kill()
+                except Exception:
+                    pass
 
     def notify(self, method: str, params: Dict[str, Any]) -> None:
         assert self._proc and self._proc.stdin
@@ -105,7 +249,7 @@ class StdioMCPClient:
         self._proc.stdin.flush()
 
     def request(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        assert self._proc and self._proc.stdin and self._proc.stdout
+        assert self._proc and self._proc.stdin
         req_id = self._next_id
         self._next_id += 1
         msg = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}})
@@ -113,16 +257,23 @@ class StdioMCPClient:
         self._proc.stdin.flush()
 
         deadline = time.monotonic() + self.timeout_s
+        eof_seen = False
         while time.monotonic() < deadline:
-            if self._proc.poll() is not None:
-                err_tail = "".join(self._stderr_lines)[-300:]
-                raise RuntimeError(f"MCP process exited (code={self._proc.returncode}) waiting for {method}: {err_tail}")
-            ready, _, _ = select.select([self._proc.stdout], [], [], 0.4)
-            if not ready:
+            remaining = max(0.05, min(0.3, deadline - time.monotonic()))
+            try:
+                line = self._stdout_queue.get(timeout=remaining)
+            except queue.Empty:
+                if self._proc.poll() is not None and self._stdout_queue.empty():
+                    err_tail = "".join(self._stderr_lines)[-300:]
+                    raise RuntimeError(
+                        f"MCP process exited (code={self._proc.returncode}) waiting for {method}: {err_tail}"
+                    )
                 continue
-            line = self._proc.stdout.readline()
-            if not line:
+
+            if line is None:
+                eof_seen = True
                 break
+
             stripped = line.strip()
             if not stripped:
                 continue
@@ -133,8 +284,12 @@ class StdioMCPClient:
                 self._non_json_stdout.append(stripped)
             except json.JSONDecodeError:
                 self._non_json_stdout.append(stripped)
+
         err_tail = "".join(self._stderr_lines)[-240:]
+        rc = self._proc.poll()
         self._cleanup_proc()
+        if eof_seen or rc is not None:
+            raise RuntimeError(f"MCP process exited (code={rc}) waiting for {method}: {err_tail}")
         raise TimeoutError(f"Timed out ({self.timeout_s}s) waiting for JSON-RPC {method}. stderr={err_tail}")
 
     def list_tools(self) -> List[Dict[str, Any]]:
@@ -161,6 +316,8 @@ class HttpMCPClient:
         self.auth_token = auth_token
         self.timeout_s = timeout_s
         self._next_id = 1
+        self._session_id: Optional[str] = None
+        self._initialized: bool = False
         self.server_info: Dict[str, Any] = {}
         self.protocol_version: str = ""
 
@@ -172,7 +329,13 @@ class HttpMCPClient:
             h.update(extra)
         return h
 
-    def raw_post(self, method: str, params: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None, include_auth: bool = True) -> httpx.Response:
+    def raw_post(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        include_auth: bool = True,
+    ) -> httpx.Response:
         req_id = self._next_id
         self._next_id += 1
         base_headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
@@ -181,7 +344,7 @@ class HttpMCPClient:
         if headers:
             base_headers.update(headers)
         payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
-        is_local = any(h in self.url for h in ("127.0.0.1", "localhost", "[::1]"))
+        is_local = is_loopback_url(self.url)
         with httpx.Client(timeout=self.timeout_s, follow_redirects=False, trust_env=not is_local) as client:
             return client.post(self.url, json=payload, headers=base_headers)
 
@@ -196,7 +359,7 @@ class HttpMCPClient:
             {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": {"name": "agentcert-transport-probe", "version": "0.1.0"},
+                "clientInfo": {"name": "agentcert-transport-probe", "version": __version__},
             },
             headers=headers,
             include_auth=include_auth,
@@ -205,11 +368,7 @@ class HttpMCPClient:
             return init_resp.status_code, dict(init_resp.headers), init_resp.text
 
         try:
-            init_body = init_resp.text.strip()
-            for ln in init_body.splitlines():
-                if ln.startswith("data:") and ln[5:].strip().startswith("{"):
-                    init_body = ln[5:].strip()
-            init_obj = json.loads(init_body) if init_body.startswith("{") else {}
+            init_obj = _parse_json_or_sse_payload(init_resp.text)
             init_res = init_obj.get("result") if isinstance(init_obj, dict) else {}
             if isinstance(init_res, dict):
                 if isinstance(init_res.get("serverInfo"), dict):
@@ -221,7 +380,9 @@ class HttpMCPClient:
         sess_headers = dict(headers or {})
         sid = init_resp.headers.get("mcp-session-id")
         if sid:
+            self._session_id = sid
             sess_headers["Mcp-Session-Id"] = sid
+        self._initialized = True
 
         list_resp = self.raw_post("tools/list", {}, headers=sess_headers, include_auth=include_auth)
         return list_resp.status_code, dict(list_resp.headers), list_resp.text
@@ -230,17 +391,25 @@ class HttpMCPClient:
         status, _, body_text = self.handshake_and_list(include_auth=True)
         if status >= 400:
             raise RuntimeError(f"HTTP {status}: {body_text[:200]}")
-        # Support both application/json and SSE `data: {...}` Streamable-HTTP responses
-        json_str = body_text.strip()
-        for line in body_text.splitlines():
-            if line.startswith("data:"):
-                candidate = line[len("data:"):].strip()
-                if candidate.startswith("{"):
-                    json_str = candidate
-        data = json.loads(json_str)
+        data = _parse_json_or_sse_payload(body_text)
         return list((data.get("result") or {}).get("tools") or [])
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-        resp = self.raw_post("tools/call", {"name": name, "arguments": arguments})
+        if not self._initialized:
+            init_resp = self.raw_post(
+                "initialize",
+                {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "agentcert-verifier", "version": __version__},
+                },
+                include_auth=True,
+            )
+            init_resp.raise_for_status()
+            self._session_id = init_resp.headers.get("mcp-session-id")
+            self._initialized = True
+
+        hdrs = {"Mcp-Session-Id": self._session_id} if self._session_id else None
+        resp = self.raw_post("tools/call", {"name": name, "arguments": arguments}, headers=hdrs, include_auth=True)
         resp.raise_for_status()
-        return resp.json()
+        return _parse_json_or_sse_payload(resp.text)

@@ -1,15 +1,14 @@
-"""AgentCert CLI: `agentcert verify`, `agentcert guard`, `agentcert inspect`, `agentcert serve`, and `agentcert demo`."""
+"""AgentCert CLI: `agentcert verify`, `agentcert guard`, `agentcert inspect`, `agentcert audit-config`, `agentcert serve`, and `agentcert demo`."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import httpx
 
@@ -42,7 +41,7 @@ def _slugify(val: str) -> str:
 
 
 def execute_verification(
-    cmd: Optional[str] = None,
+    cmd: Optional[Union[str, Sequence[str]]] = None,
     url: Optional[str] = None,
     domain: str = "localhost",
     auth_token: Optional[str] = None,
@@ -51,6 +50,7 @@ def execute_verification(
     env_overrides: Optional[Dict[str, str]] = None,
     redact_secrets: Optional[List[str]] = None,
     server_version_override: str = "",
+    include_oidc: bool = True,
     record_slug: Optional[str] = None,
     record_name: Optional[str] = None,
     record_stars: str = "",
@@ -62,6 +62,8 @@ def execute_verification(
     all_secrets: List[str] = [s for s in (redact_secrets or []) if s]
     if auth_token and auth_token not in all_secrets:
         all_secrets.append(auth_token)
+
+    cmd_str_display = (" ".join(str(x) for x in cmd) if isinstance(cmd, (list, tuple)) else (cmd or ""))
 
     # 1. Fetch live tool manifest & serverInfo.version
     tools: List[Dict[str, Any]] = []
@@ -81,16 +83,16 @@ def execute_verification(
             tools = []
 
     # 2. Run 7-Probe Zero-Egress Behavioral, Static & Auth/Session Suite
-    p1 = run_transport_probe(url=url, cmd=cmd, auth_token=auth_token, tools=tools)
+    p1 = run_transport_probe(url=url, cmd=cmd_str_display if cmd else None, auth_token=auth_token, tools=tools)
     auth_gated_http = bool(url and not tools and p1.status == "PASS" and not auth_token)
     p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
-    p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
-    p4 = run_ssrf_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)
-    p5 = run_fs_sandbox_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
-    p6 = run_arg_injection_probe(cmd=cmd, tools=tools, extra_env=env_overrides)
+    p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+    p4 = run_ssrf_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+    p5 = run_fs_sandbox_probe(cmd=cmd, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+    p6 = run_arg_injection_probe(cmd=cmd, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
     p7 = run_auth_session_probe(
         url=url,
-        cmd=cmd,
+        cmd=cmd_str_display if cmd else None,
         auth_token=auth_token,
         has_live_stdio_auth=bool(all_secrets and cmd),
     )
@@ -98,7 +100,7 @@ def execute_verification(
         p2.metadata["server_version"] = redact_text(detected_version, all_secrets)
     results = [p1, p2, p3, p4, p5, p6, p7]
 
-    # Enforce zero-leak redaction across all probe outputs before signing or persisting
+    # Enforce zero-leak redaction across all probe outputs BEFORE signing or persisting!
     if scrub_probe_results(results, all_secrets):
         p7.findings.append(
             ProbeFinding(
@@ -110,28 +112,30 @@ def execute_verification(
         )
         p7.status = "FAIL"
 
-    # 3. Sign cryptographic receipt
-    tool_names = [str(t.get("name", "")) for t in tools]
+    # 3. Sign cryptographic receipt (inputs already redacted so written signature stays 100% valid!)
+    safe_domain = redact_text(domain, all_secrets)
+    tool_names = [redact_text(str(t.get("name", "")), all_secrets) for t in tools]
     receipt = build_and_sign_receipt(
-        domain=domain,
+        domain=safe_domain,
         manifest_sha256=manifest_sha,
         tool_names=tool_names,
         probe_results=results,
         repo_visibility=repo_visibility,
+        include_oidc=include_oidc,
     )
 
     if out_path:
         dest = Path(out_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(redact_text(json.dumps(receipt.model_dump(), indent=2), all_secrets), encoding="utf-8")
+        dest.write_text(json.dumps(receipt.model_dump(), indent=2) + "\n", encoding="utf-8")
 
     if record_slug:
         transport_mode = "stdio (local)" if cmd else "Streamable-HTTP"
-        safe_pkg_or_url = redact_text(cmd or url or domain, all_secrets)
+        safe_pkg_or_url = redact_text(cmd_str_display or url or safe_domain, all_secrets)
         safe_tools_json = redact_text(json.dumps(tools), all_secrets)
         record_scan_to_db(
             slug=record_slug,
-            name=record_name or domain,
+            name=redact_text(record_name or safe_domain, all_secrets),
             package_or_url=safe_pkg_or_url,
             transport_mode=transport_mode,
             receipt=receipt,
@@ -154,17 +158,26 @@ def _print_probe_report(title: str, receipt: AgentCertReceipt, results: List[Pro
     print(f"  Manifest Pin   : {receipt.subject.mcp_manifest_sha256[:24]}… ({len(receipt.subject.tool_names)} tool(s))")
     print(f"{'─' * 72}")
     for r in results:
-        icon = "✅ PASS" if r.status == "PASS" else "❌ FAIL"
+        if r.status == "PASS":
+            icon = "✅ PASS"
+        elif r.status == "SKIPPED_TIER_1":
+            icon = "⏭️  SKIP"
+        else:
+            icon = "❌ FAIL"
         print(f"  [{icon}] {r.probe_id:<17} {r.name} ({r.duration_ms}ms)")
         for f in r.findings:
             print(f"       ↳ [{f.severity}] {f.code}: {f.message}")
             if f.evidence:
                 print(f"         Evidence: {f.evidence}")
     print(f"{'─' * 72}")
-    overall = "✅ CERTIFIED (0 FAILED PROBES)" if receipt.probes_summary.failed == 0 else f"❌ BLOCKED ({receipt.probes_summary.failed} PROBE(S) FAILED)"
+    overall = (
+        f"✅ CERTIFIED (0 FAILED · {receipt.probes_summary.passed} PASSED)"
+        if receipt.probes_summary.failed == 0
+        else f"❌ BLOCKED ({receipt.probes_summary.failed} PROBE(S) FAILED)"
+    )
     sig_short = (receipt.signatures.ed25519_signature_b64[:28] + "…") if receipt.signatures else "unsigned"
     print(f"  Verdict        : {overall}")
-    print(f"  Ed25519 Sig    : {sig_short}")
+    print(f"  Ed25519 Sig    : {sig_short} (self-signed unless AGENTCERT_ED25519_SEED_HEX is issuer-managed)")
     print(f"{'═' * 72}\n")
 
 
@@ -176,6 +189,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     tok = args.token
     redact_list: List[str] = []
+    if tok:
+        redact_list.append(tok)
     if getattr(args, "token_env", None):
         env_tok = os.environ.get(args.token_env, "").strip()
         if not env_tok:
@@ -201,6 +216,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         out_path=args.out,
         env_overrides=extra_env or None,
         redact_secrets=redact_list or None,
+        include_oidc=bool(getattr(args, "attest_oidc", False)),
         record_slug=rec_slug,
         record_name=getattr(args, "name", None) or args.domain,
         record_stars=getattr(args, "stars", "") or "",
@@ -218,12 +234,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def cmd_guard(args: argparse.Namespace) -> int:
-    upstream_cmd = args.cmd or ""
+    upstream_target: Union[str, List[str]] = args.cmd or ""
     if getattr(args, "upstream", None):
-        rem = [tok for tok in args.upstream if tok != "--"]
-        if rem:
-            upstream_cmd = " ".join(shlex.quote(tok) for tok in rem)
-    if not upstream_cmd:
+        raw_rem = list(args.upstream)
+        # Strip ONLY the leading `--` separator so upstream commands using `--` in their own flags remain intact
+        if raw_rem and raw_rem[0] == "--":
+            raw_rem = raw_rem[1:]
+        if raw_rem:
+            upstream_target = raw_rem
+    if not upstream_target:
         raise ValueError("Provide --cmd '<mcp command>' or '-- <command args...>' to agentcert guard.")
 
     allow_set = [x.strip() for x in (args.allow_tools or "").split(",") if x.strip()]
@@ -236,6 +255,8 @@ def cmd_guard(args: argparse.Namespace) -> int:
             deny_tools=deny_set,
             strip_exec=args.strip_exec,
             block_private_ips=not args.allow_private_ips,
+            resolve_dns_for_ssrf=args.resolve_dns,
+            trusted_pubkey_hex=getattr(args, "trusted_pubkey", None),
         )
     else:
         policy = GuardPolicy(
@@ -247,7 +268,7 @@ def cmd_guard(args: argparse.Namespace) -> int:
             resolve_dns_for_ssrf=args.resolve_dns,
         )
 
-    return run_stdio_guard_proxy(upstream_cmd=upstream_cmd, policy=policy)
+    return run_stdio_guard_proxy(upstream_cmd=upstream_target, policy=policy)
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -271,16 +292,28 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     else:
         data = json.loads(Path(target).read_text(encoding="utf-8"))
 
+    trusted_key = getattr(args, "trusted_pubkey", None) or os.environ.get("AGENTCERT_TRUSTED_PUBKEY_HEX")
+    req_trusted = bool(getattr(args, "require_trusted_key", False))
+
     ok, reasons = verify_receipt_and_live_drift(
         data,
         live_url=args.live_url,
         live_cmd=args.live_cmd,
         auth_token=args.token,
+        trusted_pubkey_hex=trusted_key,
+        require_trusted_key=req_trusted,
     )
     domain = (data.get("subject") or {}).get("domain", "unknown")
     tier = data.get("receipt_tier", "unknown")
     if ok:
-        print(f"✅ VERIFIED: {domain} [{tier}] — Ed25519 signature valid, unexpired, 0 failed probes, 0 live manifest drift.")
+        if trusted_key:
+            print(
+                f"✅ VERIFIED (TRUSTED ISSUER KEY): {domain} [{tier}] — Ed25519 signature matches pinned issuer key, unexpired, 0 failed probes, 0 live manifest drift."
+            )
+        else:
+            print(
+                f"⚠️  INTEGRITY VALID (SELF-SIGNED — UNTRUSTED ISSUER): {domain} [{tier}] — Ed25519 payload untampered, unexpired, 0 failed probes. Pass --trusted-pubkey <ed25519_hex> to verify third-party attestation."
+            )
         return 0
     print(f"❌ VERIFICATION FAILED for {domain}:")
     for r in reasons:
@@ -313,7 +346,14 @@ def cmd_audit_config(args: argparse.Namespace) -> int:
         )
         return 2
 
-    result = audit_config_files(paths, static_only=args.static_only, timeout_s=args.timeout)
+    # Explicit --config <file> is user-selected; auto-discovered workspace configs require --trust-workspace
+    trust_ws = bool(getattr(args, "trust_workspace", False) or args.config)
+    result = audit_config_files(
+        paths,
+        static_only=args.static_only,
+        timeout_s=args.timeout,
+        trust_workspace=trust_ws,
+    )
 
     locked_out: Optional[str] = None
     if args.write_locked and result["files"]:
@@ -346,13 +386,13 @@ def cmd_demo(_args: argparse.Namespace) -> int:
     vuln_script = str(Path(__file__).resolve().parent / "fixtures" / "vulnerable_mcp.py")
     hard_script = str(Path(__file__).resolve().parent / "fixtures" / "hardened_mcp.py")
 
-    r_vuln, res_vuln = execute_verification(cmd=f"{py} {vuln_script}", domain="untrusted-vendor.ai")
+    r_vuln, res_vuln = execute_verification(cmd=[py, vuln_script], domain="untrusted-vendor.ai")
     _print_probe_report("1/3 VULNERABLE MCP TARGET (EXPECTED BLOCK)", r_vuln, res_vuln)
 
     with tempfile.TemporaryDirectory() as tmp:
         out_file = str(Path(tmp) / "agentcert.json")
         r_hard, res_hard = execute_verification(
-            cmd=f"{py} {hard_script}",
+            cmd=[py, hard_script],
             domain="hardened-vendor.ai",
             repo_visibility="public",
             out_path=out_file,
@@ -361,10 +401,10 @@ def cmd_demo(_args: argparse.Namespace) -> int:
 
         print("  🔍 3/3 BUYER VERIFICATION + SIMULATED 3 AM RUG-PULL CHECK:")
         receipt_json = json.loads(Path(out_file).read_text(encoding="utf-8"))
-        ok_clean, _ = verify_receipt_and_live_drift(receipt_json, live_cmd=f"{py} {hard_script}")
+        ok_clean, _ = verify_receipt_and_live_drift(receipt_json, live_cmd=[py, hard_script])
         print(f"     • Against authentic hardened server : {'✅ VALID & UNMODIFIED' if ok_clean else '❌ FAILED'}")
 
-        ok_rugpull, reasons = verify_receipt_and_live_drift(receipt_json, live_cmd=f"{py} {vuln_script}")
+        ok_rugpull, reasons = verify_receipt_and_live_drift(receipt_json, live_cmd=[py, vuln_script])
         print(f"     • After 3 AM silent tool rug-pull   : {'❌ CAUGHT -> ' + reasons[0] if not ok_rugpull else '⚠️ MISSED'}\n")
     return 0
 
@@ -379,11 +419,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ver.add_argument("--domain", default="localhost", help="Vendor domain bound into receipt")
     p_ver.add_argument("--token", help="Bearer token for authenticated HTTP MCP targets")
     p_ver.add_argument("--token-env", help="Env var holding Bearer token for HTTP MCP targets (auto-scrubbed from receipts/DB)")
-    p_ver.add_argument("--env-pass", help="Comma-separated env vars to pass to stdio MCP & scrub from receipts/DB (e.g. GITHUB_PERSONAL_ACCESS_TOKEN)")
+    p_ver.add_argument("--env-pass", help="Comma-separated env vars to pass to stdio MCP & scrub from receipts/DB")
     p_ver.add_argument("--visibility", choices=["public", "private", "local"], default="local")
     p_ver.add_argument("--out", help="Path to write signed receipt JSON (e.g. .well-known/agentcert.json)")
     p_ver.add_argument("--html", help="Path to write human-readable HTML security report")
-    p_ver.add_argument("--attest-oidc", action="store_true", help="Bind ambient CI OIDC token claims")
+    p_ver.add_argument("--attest-oidc", action="store_true", help="Bind ambient GitHub/GitLab CI OIDC token claims")
     p_ver.add_argument("--record", action="store_true", help="Record scan run & manifest snapshot into SQLite registry.db")
     p_ver.add_argument("--slug", help="Target slug in registry.db (implies --record)")
     p_ver.add_argument("--name", help="Human-readable target display name for registry.db")
@@ -396,13 +436,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Wrap any stdio MCP server with SHA-256 manifest pinning, tool stripping & internal-IP SSRF blocking.",
     )
     p_grd.add_argument("--cmd", help="Upstream stdio MCP command string")
-    p_grd.add_argument("--pin-sha256", help="Expected canonical tools/list SHA-256 prefix or full hash")
+    p_grd.add_argument("--pin-sha256", help="Expected canonical tools/list SHA-256 hash (16-64 hex chars)")
     p_grd.add_argument("--receipt", help="Signed agentcert.json receipt path (verifies signature + pins manifest)")
+    p_grd.add_argument("--trusted-pubkey", help="Trusted Ed25519 public key hex when verifying --receipt")
     p_grd.add_argument("--allow-tools", help="Comma-separated allowlist of tool names")
     p_grd.add_argument("--deny-tools", help="Comma-separated denylist of tool names (e.g. browser_run_code_unsafe)")
     p_grd.add_argument("--strip-exec", action="store_true", help="Automatically strip dynamic code/shell/SQL exec tools")
     p_grd.add_argument("--allow-private-ips", action="store_true", help="Disable RFC1918/localhost/IMDS SSRF blocker")
-    p_grd.add_argument("--resolve-dns", action="store_true", help="Resolve hostnames via DNS to block DNS-rebound private IPs")
+    p_grd.add_argument("--resolve-dns", action="store_true", help="Resolve hostnames via DNS (fail-closed) to block DNS-rebound private IPs")
     p_grd.add_argument("upstream", nargs=argparse.REMAINDER, help="Upstream command after '--' (e.g. -- npx -y @playwright/mcp)")
     p_grd.set_defaults(func=cmd_guard)
 
@@ -419,6 +460,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_ins.add_argument("--live-url", help="Live HTTP MCP endpoint to cross-check manifest hash")
     p_ins.add_argument("--live-cmd", help="Live stdio MCP command to cross-check manifest hash")
     p_ins.add_argument("--token", help="Bearer token for authenticated live endpoint")
+    p_ins.add_argument("--trusted-pubkey", help="Expected Ed25519 issuer public key hex (64 hex chars)")
+    p_ins.add_argument("--require-trusted-key", action="store_true", help="Reject self-signed receipts without --trusted-pubkey")
     p_ins.set_defaults(func=cmd_inspect)
 
     p_aud = sub.add_parser(
@@ -427,6 +470,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     p_aud.add_argument("--config", action="append", help="Path to an mcp.json file (repeatable; omit to auto-discover laptop/workspace configs)")
     p_aud.add_argument("--static-only", action="store_true", help="Run instant (<50ms) static secret & @latest supply-chain checks without booting servers")
+    p_aud.add_argument("--trust-workspace", action="store_true", help="Allow executing workspace-local .mcp.json commands during auto-discovery")
     p_aud.add_argument("--timeout", type=float, default=15.0, help="Per-server boot/probe timeout in seconds (default: 15.0)")
     p_aud.add_argument("--write-locked", help="Write a non-destructive SHA-256-pinned & SSRF-shielded mcp.locked.json copy to this path")
     p_aud.add_argument("--strip-exec", action="store_true", help="Add --strip-exec to generated guard wrappers for servers exposing dynamic code/SQL exec")

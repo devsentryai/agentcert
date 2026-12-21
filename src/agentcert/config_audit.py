@@ -2,12 +2,16 @@
 
 Auto-discovers local IDE & agent MCP configuration files (Cursor, Claude Code, Claude Desktop,
 VS Code, Windsurf, Antigravity), audits static supply-chain/secret hygiene + runs live zero-egress
-Tier-1 probes across every configured MCP server, quantifies total per-turn prompt token tax,
+Tier-1 probes across trusted MCP servers, quantifies total per-turn prompt token tax,
 and optionally emits a SHA-256-pinned `mcp.locked.json` wrapped with `devsentry-agentcert guard`.
 
 Security & Privacy Guarantee:
+- Workspace-local configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` in `cwd`) default to
+  `--static-only` zero-execution inspection unless `--trust-workspace` is explicitly passed, preventing
+  untrusted cloned repositories from executing arbitrary commands during `audit-config`.
+- Subprocesses booted during live probing run with a stripped base environment (`clean_base_env=True`),
+  never inheriting unrelated ambient secrets from the developer's shell.
 - NEVER prints, logs, or exports secret values from `env`, `headers`, or `args`.
-- Never overwrites a user's live config file unless they explicitly target it via `--write-locked`.
 """
 from __future__ import annotations
 
@@ -15,31 +19,84 @@ import copy
 import json
 import os
 import re
-import shlex
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 from agentcert.models import ProbeResult
 from agentcert.probes.arg_injection import run_arg_injection_probe
+from agentcert.probes.auth_session import run_auth_session_probe
 from agentcert.probes.fs_sandbox import run_fs_sandbox_probe
-from agentcert.probes.manifest import run_manifest_probe
+from agentcert.probes.manifest import OFFLINE_JSON_BYTES_PER_TOKEN, run_manifest_probe
 from agentcert.probes.ssrf_trap import run_ssrf_trap_probe
 from agentcert.probes.trace_trap import run_trace_trap_probe
 from agentcert.probes.transport import run_transport_probe
-from agentcert.target import HttpMCPClient, StdioMCPClient
+from agentcert.target import HttpMCPClient, StdioMCPClient, is_loopback_url
+
+# Canonical SHA-256 of an empty `tools/list` (`[]`)
+EMPTY_MANIFEST_SHA256 = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
 
 _SENSITIVE_KEY_RE = re.compile(
     r"(API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIAL|AUTH|PRIVATE[_-]?KEY)",
     re.IGNORECASE,
 )
 _KNOWN_SECRET_PREFIX_RE = re.compile(
-    r"^(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|ant-|live-)?[A-Za-z0-9_\-]{18,}|"
+    r"^(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk[_-](?:proj-|ant-|live-|test-)?[A-Za-z0-9_\-]{18,}|"
+    r"rk_(?:live|test)_[A-Za-z0-9]{18,}|sntrys_[A-Za-z0-9_\-=]{16,}|sbp_[A-Za-z0-9]{16,}|"
     r"AIza[0-9A-Za-z_\-]{25,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{15,}|fc-[A-Za-z0-9]{16,})$"
 )
 _ENV_INTERPOLATION_RE = re.compile(r"^(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|env:[A-Za-z_][A-Za-z0-9_]*|<[^>]+>)$")
+_PLACEHOLDER_VALUE_RE = re.compile(
+    r"^(?:your[_-].*|replace[_-]?me|changeme|todo|example[_-]?(?:key|token|secret)?|dummy[_-]?(?:key|token|secret)?|insert[_-].*|xxx+)$",
+    re.IGNORECASE,
+)
 _SEMVER_PIN_RE = re.compile(r"@\d+\.\d+(\.\d+)?([\-+][A-Za-z0-9._\-]+)?$")
 _PY_VER_PIN_RE = re.compile(r"(==|>=|~=|@)\d+\.\d+")
+
+_UVX_FLAGS_WITH_VALUE = {
+    "--python",
+    "-p",
+    "--from",
+    "--with",
+    "--with-editable",
+    "--with-requirements",
+    "--constraints",
+    "-c",
+    "--index",
+    "--default-index",
+    "--index-url",
+    "-i",
+    "--extra-index-url",
+    "--find-links",
+    "-f",
+    "--cache-dir",
+    "--directory",
+    "--project",
+}
+_NPX_FLAGS_WITH_VALUE = {"--package", "-p", "--cache", "--userconfig", "-c", "--call"}
+
+
+def _workspace_candidate_paths(cwd: Optional[Path] = None) -> Set[Path]:
+    work = (cwd or Path.cwd()).resolve()
+    usr = Path.home().resolve()
+    if work == usr:
+        return set()
+    out: Set[Path] = set()
+    for rel in (Path(".mcp.json"), Path(".cursor") / "mcp.json", Path(".vscode") / "mcp.json"):
+        try:
+            out.add((work / rel).resolve())
+        except OSError:
+            pass
+    return out
+
+
+def is_workspace_config_path(config_path: Path, cwd: Optional[Path] = None) -> bool:
+    """Returns True if `config_path` is a repo/workspace-local MCP config under `cwd`."""
+    try:
+        resolved = config_path.resolve()
+    except OSError:
+        return False
+    return resolved in _workspace_candidate_paths(cwd=cwd)
 
 
 def discover_mcp_config_paths(
@@ -98,7 +155,6 @@ def parse_mcp_config_file(config_path: Path) -> Tuple[str, Dict[str, Dict[str, A
             if isinstance(v, dict):
                 servers[str(k)] = v
 
-    # Claude Code ~/.claude.json also nests per-project `projects[path].mcpServers`
     projects = doc.get("projects")
     if isinstance(projects, dict):
         for proj_path, proj_cfg in projects.items():
@@ -121,20 +177,28 @@ def _is_interpolated_or_placeholder(val: str) -> bool:
         return True
     if _ENV_INTERPOLATION_RE.match(s):
         return True
-    lower = s.lower()
-    return any(tok in lower for tok in ("your_", "replace_me", "changeme", "todo", "example", "dummy", "canary"))
+    # Known secret prefixes (`sk-live-...`, `ghp_...`, `AKIA...`) are NEVER treated as placeholders
+    if _KNOWN_SECRET_PREFIX_RE.match(s):
+        return False
+    return bool(_PLACEHOLDER_VALUE_RE.match(s))
+
+
+def _normalize_runner_name(command: str) -> str:
+    base = Path(command).name.lower()
+    for ext in (".exe", ".cmd", ".bat"):
+        if base.endswith(ext):
+            base = base[: -len(ext)]
+    return base
 
 
 def _unwrap_guard_entry(command: str, args: List[str]) -> Tuple[bool, Optional[str], Optional[str], List[str]]:
-    """Detects if an entry is already wrapped by `agentcert guard` / `devsentry-agentcert guard`.
-
-    Returns `(is_guarded, pinned_sha256, upstream_cmd, upstream_args)`.
-    """
+    """Detects if an entry is already wrapped by `agentcert guard` / `devsentry-agentcert guard`."""
     tokens = [command, *args]
     guard_idx: Optional[int] = None
     for idx, tok in enumerate(tokens):
-        base = Path(tok).name
-        if base in {"agentcert", "devsentry-agentcert"} and idx + 1 < len(tokens) and tokens[idx + 1] == "guard":
+        base = _normalize_runner_name(tok)
+        base_pkg = base.split("==", 1)[0].split("@", 1)[0]
+        if base_pkg in {"agentcert", "devsentry-agentcert"} and idx + 1 < len(tokens) and tokens[idx + 1] == "guard":
             guard_idx = idx + 1
             break
     if guard_idx is None:
@@ -161,25 +225,56 @@ def _unwrap_guard_entry(command: str, args: List[str]) -> Tuple[bool, Optional[s
     return True, pin_sha, None, []
 
 
+def _extract_package_spec_for_runner(runner: str, args: List[str]) -> Optional[str]:
+    flags_with_val = _UVX_FLAGS_WITH_VALUE if runner == "uvx" else _NPX_FLAGS_WITH_VALUE
+    explicit_pkg: Optional[str] = None
+    positional: List[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            positional.extend(args[i + 1 :])
+            break
+        if tok in {"--from", "--package"} and i + 1 < len(args):
+            explicit_pkg = args[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--from=") or tok.startswith("--package="):
+            explicit_pkg = tok.split("=", 1)[1]
+            i += 1
+            continue
+        if runner in {"npx", "bunx", "pnpx"} and tok == "-p" and i + 1 < len(args):
+            explicit_pkg = args[i + 1]
+            i += 2
+            continue
+        if tok in flags_with_val and i + 1 < len(args):
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        positional.append(tok)
+        i += 1
+    return explicit_pkg or (positional[0] if positional else None)
+
+
 def _check_unpinned_package(command: str, args: List[str]) -> Optional[str]:
-    runner = Path(command).name
-    tokens = [a for a in args if not a.startswith("-")]
+    runner = _normalize_runner_name(command)
     if runner in {"npx", "bunx", "pnpx"}:
-        if not tokens:
+        pkg = _extract_package_spec_for_runner(runner, args)
+        if not pkg:
             return None
-        pkg = tokens[0]
         if pkg.endswith("@latest"):
             return f"Package '{pkg}' floats on '@latest' without a pinned version or SHA-256 schema lock."
-        # Scoped `@scope/pkg` has 1 '@'; pinned `@scope/pkg@1.2.3` has 2 '@'
         at_count = pkg.count("@")
         has_ver = (at_count >= 2) if pkg.startswith("@") else (at_count >= 1 and _SEMVER_PIN_RE.search(pkg) is not None)
         if not has_ver and not pkg.startswith(".") and "/" not in pkg.lstrip("@").split("@")[0][-1:]:
             if not _SEMVER_PIN_RE.search(pkg):
                 return f"Dynamic npm package '{pkg}' is unversioned (floating latest) without a SHA-256 schema lock."
     elif runner == "uvx":
-        if not tokens:
+        pkg = _extract_package_spec_for_runner(runner, args)
+        if not pkg:
             return None
-        pkg = tokens[0]
         if pkg.endswith("@latest") or not _PY_VER_PIN_RE.search(pkg):
             return f"Dynamic PyPI tool '{pkg}' runs via 'uvx' without an explicit version pin or SHA-256 schema lock."
     return None
@@ -265,16 +360,26 @@ def audit_server_entry_static(name: str, spec: Dict[str, Any]) -> Dict[str, Any]
                 }
             )
 
-    # 4. Insecure non-loopback `http://` remote MCP URL
+    # 4. Insecure non-loopback `http://` or `ws://` remote MCP URL
     if url:
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower()
-        if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1"}:
+        try:
+            parsed = urlparse(url)
+            scheme = (parsed.scheme or "").lower()
+            host = (parsed.hostname or "").lower()
+            if scheme in {"http", "ws"} and not is_loopback_url(url):
+                findings.append(
+                    {
+                        "code": "INSECURE_REMOTE_HTTP",
+                        "severity": "HIGH",
+                        "message": f"Remote MCP endpoint uses unencrypted '{scheme}://' to non-loopback host '{host}'.",
+                    }
+                )
+        except ValueError:
             findings.append(
                 {
-                    "code": "INSECURE_REMOTE_HTTP",
+                    "code": "MALFORMED_REMOTE_URL",
                     "severity": "HIGH",
-                    "message": f"Remote MCP endpoint uses unencrypted 'http://' to non-loopback host '{host}'.",
+                    "message": "Remote MCP endpoint URL could not be parsed safely.",
                 }
             )
 
@@ -308,6 +413,7 @@ def audit_single_server(
     spec: Dict[str, Any],
     static_only: bool = False,
     timeout_s: float = 15.0,
+    static_reason: str = "SKIPPED_STATIC",
 ) -> Dict[str, Any]:
     """Audits one MCP server entry statically and (unless `static_only=True`) via live zero-egress probes."""
     st = audit_server_entry_static(name, spec)
@@ -321,7 +427,6 @@ def audit_single_server(
     if isinstance(spec.get("env"), dict):
         for k, v in spec["env"].items():
             v_str = str(v or "")
-            # Expand ${VAR} from ambient environment if present
             if v_str.startswith("${") and v_str.endswith("}"):
                 env_name = v_str[2:-1]
                 if env_name in os.environ:
@@ -339,7 +444,7 @@ def audit_single_server(
         "pin_verified": None,
         "tool_count": 0,
         "estimated_context_tokens": 0,
-        "probe_status": "SKIPPED_STATIC" if static_only else ("DISABLED" if disabled else "PENDING"),
+        "probe_status": "DISABLED" if disabled else (static_reason if static_only else "PENDING"),
         "verdict": "PASS",
         "findings": list(st["static_findings"]),
         "error": None,
@@ -358,17 +463,18 @@ def audit_single_server(
         if command:
             target_cmd_bin = st["unwrapped_cmd"] or command
             target_cmd_args = st["unwrapped_args"] if st["unwrapped_cmd"] else args
-            full_cmd = shlex.join([target_cmd_bin, *target_cmd_args])
+            argv_list = [target_cmd_bin, *target_cmd_args]
 
-            with StdioMCPClient(full_cmd, env_overrides=env_overrides, timeout_s=timeout_s) as client:
+            with StdioMCPClient(argv_list, env_overrides=env_overrides, timeout_s=timeout_s, clean_base_env=True) as client:
                 tools = client.list_tools()
 
-            p1 = run_transport_probe(cmd=full_cmd)
+            cmd_display = " ".join(argv_list)
+            p1 = run_transport_probe(cmd=cmd_display)
             p2, manifest_sha = run_manifest_probe(tools)
-            p3 = run_trace_trap_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
-            p4 = run_ssrf_trap_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
-            p5 = run_fs_sandbox_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
-            p6 = run_arg_injection_probe(cmd=full_cmd, tools=tools, extra_env=env_overrides)
+            p3 = run_trace_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+            p4 = run_ssrf_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+            p5 = run_fs_sandbox_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+            p6 = run_arg_injection_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
             probe_results = [p1, p2, p3, p4, p5, p6]
         elif url:
             bearer = _extract_bearer_token(spec)
@@ -381,7 +487,8 @@ def audit_single_server(
             p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
             p3 = run_trace_trap_probe(url=url, auth_token=bearer, tools=tools)
             p4 = run_ssrf_trap_probe(url=url, auth_token=bearer, tools=tools)
-            probe_results = [p1, p2, p3, p4]
+            p7 = run_auth_session_probe(url=url, auth_token=bearer)
+            probe_results = [p1, p2, p3, p4, p7]
         else:
             report["probe_status"] = "INVALID_ENTRY"
             report["verdict"] = "ADVISORY"
@@ -392,7 +499,7 @@ def audit_single_server(
         if "estimated_context_tokens" in p2.metadata:
             tok = int(p2.metadata["estimated_context_tokens"])
         else:
-            tok = max(1, len(json.dumps(tools, separators=(",", ":"))) // 4) if tools else 0
+            tok = max(1, int(round(len(json.dumps(tools, separators=(",", ":"))) / OFFLINE_JSON_BYTES_PER_TOKEN))) if tools else 0
         report["estimated_context_tokens"] = tok
         report["probe_status"] = "PROBED"
 
@@ -413,12 +520,12 @@ def audit_single_server(
             if pr.status == "FAIL":
                 failed_probe = True
             for f in pr.findings:
-                # If already guarded with --strip-exec / guard SSRF shield, keep probe visibility clear
                 report["findings"].append(
                     {
                         "code": f.code,
                         "severity": f.severity,
                         "message": f.message,
+                        "source": "probe",
                     }
                 )
 
@@ -427,10 +534,9 @@ def audit_single_server(
         report["verdict"] = "FAIL" if has_crit_high else ("ADVISORY" if has_med else "PASS")
 
     except Exception as exc:
-        # Never leak env secrets inside subprocess exception strings
         safe_err = str(exc).splitlines()[0][:160]
         for ev_val in env_overrides.values():
-            if ev_val and len(ev_val) >= 8 and ev_val in safe_err:
+            if ev_val and len(ev_val) >= 6 and ev_val in safe_err:
                 safe_err = safe_err.replace(ev_val, "[REDACTED]")
         report["probe_status"] = "UNREACHABLE"
         report["error"] = safe_err
@@ -447,7 +553,7 @@ def build_locked_mcp_config(
     strip_exec: bool = False,
 ) -> Tuple[Dict[str, Any], int]:
     """Produces a non-destructive copy of `raw_doc` wrapping unguarded stdio MCP servers in
-    `uvx devsentry-agentcert guard --pin-sha256 <hash>` (idempotent on already-guarded entries).
+    `uvx devsentry-agentcert guard --pin-sha256 <64-hex-hash>` (idempotent on already-guarded entries).
     """
     locked = copy.deepcopy(raw_doc)
     by_name = {r["name"]: r for r in server_reports}
@@ -468,23 +574,28 @@ def build_locked_mcp_config(
                 continue
 
             rep = by_name.get(s_name)
-            crit_codes = [
+            # Quarantine servers that failed live security probes with CRITICAL or HIGH findings
+            probe_fail_codes = [
                 f["code"]
                 for f in ((rep or {}).get("findings") or [])
-                if f.get("severity") == "CRITICAL"
+                if f.get("severity") == "CRITICAL" or (f.get("severity") == "HIGH" and f.get("source") == "probe")
             ]
-            if crit_codes:
+            if probe_fail_codes:
                 spec["disabled"] = True
-                spec["_agentcert_quarantined"] = f"Disabled due to CRITICAL probe finding(s): {', '.join(crit_codes[:3])}"
+                spec["_agentcert_quarantined"] = (
+                    f"Disabled due to CRITICAL/HIGH probe finding(s): {', '.join(probe_fail_codes[:3])}"
+                )
                 wrapped_count += 1
                 continue
 
             sha = (rep or {}).get("manifest_sha256")
             guard_args: List[str] = ["devsentry-agentcert", "guard"]
-            if sha and sha != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855":
-                guard_args.extend(["--pin-sha256", str(sha)[:16]])
+            if sha and sha != EMPTY_MANIFEST_SHA256:
+                guard_args.extend(["--pin-sha256", str(sha)])
 
-            has_exec_finding = any(f.get("code") == "EXCESSIVE_AGENCY_EXEC_SURFACE" for f in ((rep or {}).get("findings") or []))
+            has_exec_finding = any(
+                f.get("code") == "EXCESSIVE_AGENCY_EXEC_SURFACE" for f in ((rep or {}).get("findings") or [])
+            )
             if strip_exec and has_exec_finding:
                 guard_args.append("--strip-exec")
 
@@ -508,8 +619,12 @@ def audit_config_files(
     config_paths: List[Path],
     static_only: bool = False,
     timeout_s: float = 15.0,
+    trust_workspace: bool = False,
+    cwd: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Audits one or more discovered MCP config JSON files and aggregates posture & token tax."""
+    """Audits one or more discovered MCP config JSON files and aggregates posture & token tax.
+    Workspace-local configs under `cwd` default to `static_only=True` unless `trust_workspace=True`.
+    """
     file_reports: List[Dict[str, Any]] = []
     total_servers = 0
     guarded_servers = 0
@@ -519,12 +634,25 @@ def audit_config_files(
     advisory_servers = 0
     clean_servers = 0
     unreachable_servers = 0
+    workspace_static_files = 0
 
     for path in config_paths:
         container_key, servers, raw_doc = parse_mcp_config_file(path)
+        is_ws_untrusted = (not static_only) and (not trust_workspace) and is_workspace_config_path(path, cwd=cwd)
+        if is_ws_untrusted:
+            workspace_static_files += 1
+        effective_static = static_only or is_ws_untrusted
+        reason_tag = "SKIPPED_UNTRUSTED_WORKSPACE" if is_ws_untrusted else "SKIPPED_STATIC"
+
         srv_reports: List[Dict[str, Any]] = []
         for s_name, spec in servers.items():
-            rep = audit_single_server(s_name, spec, static_only=static_only, timeout_s=timeout_s)
+            rep = audit_single_server(
+                s_name,
+                spec,
+                static_only=effective_static,
+                timeout_s=timeout_s,
+                static_reason=reason_tag,
+            )
             srv_reports.append(rep)
             total_servers += 1
             if rep["is_guarded"]:
@@ -544,6 +672,7 @@ def audit_config_files(
             {
                 "config_path": str(path),
                 "container_key": container_key,
+                "workspace_static_guarded": is_ws_untrusted,
                 "raw_doc": raw_doc,
                 "servers": srv_reports,
             }
@@ -552,6 +681,7 @@ def audit_config_files(
     return {
         "summary": {
             "configs_audited": len(file_reports),
+            "workspace_static_guarded_configs": workspace_static_files,
             "total_servers": total_servers,
             "guarded_servers": guarded_servers,
             "unguarded_servers": max(0, total_servers - guarded_servers),
@@ -575,6 +705,7 @@ def sanitize_audit_result_for_json(audit_result: Dict[str, Any]) -> Dict[str, An
             {
                 "config_path": f["config_path"],
                 "container_key": f["container_key"],
+                "workspace_static_guarded": f.get("workspace_static_guarded", False),
                 "servers": list(f["servers"]),
             }
             for f in audit_result["files"]
@@ -599,10 +730,15 @@ def print_config_audit_report(audit_result: Dict[str, Any], locked_out_path: Opt
         f"  Security Posture: {s['fail_servers']} FAIL/HIGH · {s['advisory_servers']} ADVISORY · "
         f"{s['clean_servers']} CLEAN · {s['unreachable_servers']} UNREACHABLE"
     )
+    if s.get("workspace_static_guarded_configs"):
+        print(
+            "  Workspace Safety: Workspace-local .mcp.json audited statically by default (pass --trust-workspace to boot repo commands)."
+        )
     print(f"{'─' * 78}")
 
     for f_rep in audit_result["files"]:
-        print(f"  📂 {f_rep['config_path']}")
+        ws_note = " [STATIC-ONLY: UNTRUSTED WORKSPACE]" if f_rep.get("workspace_static_guarded") else ""
+        print(f"  📂 {f_rep['config_path']}{ws_note}")
         for srv in f_rep["servers"]:
             v = srv["verdict"]
             if v in {"FAIL", "HIGH_RISK"}:

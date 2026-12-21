@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from agentcert.models import ProbeFinding, ProbeResult
-from agentcert.target import HttpMCPClient
+from agentcert.target import HttpMCPClient, is_loopback_url
 
 
 def run_transport_probe(
@@ -21,7 +21,7 @@ def run_transport_probe(
     t0 = time.perf_counter()
     findings: list[ProbeFinding] = []
 
-    is_local_http = bool(url and any(h in url for h in ("127.0.0.1", "localhost", "[::1]")))
+    is_local_http = is_loopback_url(url)
     is_public_readonly_https = bool(
         url
         and url.startswith("https://")
@@ -77,7 +77,6 @@ def run_transport_probe(
             )
 
         # Attack 2: Cross-Origin Browser Hijack (`Origin: https://evil-attacker.invalid`)
-        # Skip cross-origin / Host drive-by checks on intentionally public keyless read-only HTTPS docs endpoints
         if not is_public_readonly_https:
             try:
                 o_code, o_hdrs, o_text = client.handshake_and_list(
@@ -131,7 +130,6 @@ def run_transport_probe(
                     pass
 
     elif cmd:
-        # Local stdio process isolation checks: flag dangerous 0.0.0.0 network binds or shell-eval launchers
         lowered = cmd.lower()
         if "0.0.0.0" in lowered or "--host 0.0.0.0" in lowered:
             findings.append(

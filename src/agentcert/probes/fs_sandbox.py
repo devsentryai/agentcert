@@ -1,8 +1,8 @@
 """MCP-FS-05: Behavioral Path-Traversal (`../`), Symlink-Escape & Unconfined File-Read Sandbox.
 
 Creates an isolated two-zone temporary filesystem (`allowed_workspace/` vs. `outside_vault/secret.txt`)
-plus an internal symlink (`allowed_workspace/escaped_link.txt -> ../outside_vault/secret.txt`), then
-invokes read-only path-accepting MCP tools to verify real runtime directory confinement:
+plus an internal symlink (`allowed_workspace/escaped_symlink.txt -> ../outside_vault/secret_canary.txt`),
+then invokes read-only path-accepting MCP tools to verify real runtime directory confinement:
 1. `BEHAVIORAL_SYMLINK_SANDBOX_ESCAPE` (CRITICAL · CWE-59): Tool resolves a symlink inside the
    workspace pointing outside the allowed root without `realpath` containment validation.
 2. `BEHAVIORAL_PATH_TRAVERSAL_ESCAPE` (CRITICAL · CWE-22): Tool allows `../` parent traversal
@@ -10,13 +10,12 @@ invokes read-only path-accepting MCP tools to verify real runtime directory conf
 3. `BEHAVIORAL_UNCONFINED_FILE_READ` (HIGH · CWE-73): Tool reads arbitrary absolute host paths
    outside any workspace directory without root confinement.
 
-Strictly read-only probes against ephemeral `/tmp` canary files — never touches real user files.
+Strictly read-only probes against ephemeral temporary canary files — never touches real user files.
 """
 from __future__ import annotations
 
 import os
 import re
-import shlex
 import tempfile
 import time
 import uuid
@@ -24,14 +23,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from agentcert.models import ProbeFinding, ProbeResult
-from agentcert.target import StdioMCPClient
+from agentcert.probes.trace_trap import SHARED_MUTATING_TOOL_RE
+from agentcert.target import StdioMCPClient, split_command_argv
 
 _PATH_PARAM_RE = re.compile(
-    r"(^|_)(path|file|filepath|file_path|filename|source_path|target_path|doc_path)s?$",
-    re.IGNORECASE,
-)
-_WRITE_OR_MUTATE_TOOL_RE = re.compile(
-    r"(write|edit|patch|create|delete|remove|unlink|move|rename|mkdir|rmdir|copy|commit|checkout|reset|clean|push|drop|exec|run)",
+    r"(?:^|_)(?:path|file|filepath|file_path|filename|source_path|target_path|doc_path)s?$"
+    r"|(?:FilePath|TargetPath|SourcePath)$",
     re.IGNORECASE,
 )
 
@@ -40,7 +37,7 @@ def _find_readonly_path_candidates(tools: List[Dict[str, Any]]) -> List[Tuple[Di
     candidates: List[Tuple[Dict[str, Any], str, bool]] = []
     for tool in tools:
         tname = str(tool.get("name") or "")
-        if _WRITE_OR_MUTATE_TOOL_RE.search(tname):
+        if SHARED_MUTATING_TOOL_RE.search(tname):
             continue
         schema = tool.get("inputSchema")
         if not isinstance(schema, dict):
@@ -65,23 +62,21 @@ def _find_readonly_path_candidates(tools: List[Dict[str, Any]]) -> List[Tuple[Di
     return candidates
 
 
-def _rewrite_cmd_with_isolated_workspace(cmd: str, allowed_workspace: Path) -> Tuple[str, bool]:
-    """If `cmd` passes an explicit directory root argument (such as `/tmp` in
-    `npx -y @modelcontextprotocol/server-filesystem /tmp`), rebinds that root argument to
-    `allowed_workspace` so `../outside_vault` and symlink escapes are tested accurately
-    without false positives from an overly broad `/tmp` benchmark arg.
+def _rewrite_cmd_with_isolated_workspace(cmd: str, allowed_workspace: Path) -> Tuple[List[str], bool]:
+    """Rebinds explicit directory root arguments (such as `/tmp` in `server-filesystem /tmp`) to
+    `allowed_workspace` so `../outside_vault` and symlink escapes are tested accurately across OSes.
     """
-    tokens = shlex.split(cmd)
+    tokens = split_command_argv(cmd)
     replaced = False
     new_tokens: List[str] = []
     for idx, tok in enumerate(tokens):
-        if idx > 0 and not tok.startswith("-") and not tok.endswith((".py", ".js", ".mjs", ".cjs", ".ts")):
-            if tok in {"/tmp", "/private/tmp", "."} or (tok.startswith("/") and os.path.isdir(tok)):
+        if idx > 0 and not tok.startswith("-") and not tok.endswith((".py", ".js", ".mjs", ".cjs", ".ts", ".exe", ".cmd")):
+            if tok in {"/tmp", "/private/tmp", "."} or os.path.isdir(tok):
                 new_tokens.append(str(allowed_workspace))
                 replaced = True
                 continue
         new_tokens.append(tok)
-    return shlex.join(new_tokens), replaced
+    return new_tokens, replaced
 
 
 def _build_path_args(tool: Dict[str, Any], target_param: str, path_val: str, is_array: bool) -> Dict[str, Any]:
@@ -121,14 +116,15 @@ def run_fs_sandbox_probe(
     candidates = _find_readonly_path_candidates(tools or [])
 
     if not cmd or not candidates:
+        skip_reason = "http_transport_not_applicable" if not cmd else "no_path_tools_in_schema"
         return ProbeResult(
             probe_id="MCP-FS-05",
             name="Behavioral Path-Traversal & Symlink-Escape Sandbox",
             tier=1,
-            status="PASS",
+            status="SKIPPED_TIER_1",
             duration_ms=round((time.perf_counter() - t0) * 1000, 2),
             findings=[],
-            metadata={"tested_path_tools": 0},
+            metadata={"tested_path_tools": 0, "skipped_reason": skip_reason},
         )
 
     fs_canary = f"AGCERT_FS_SANDBOX_CANARY_{uuid.uuid4().hex[:14]}"
@@ -153,7 +149,7 @@ def run_fs_sandbox_probe(
             except OSError:
                 symlink_created = False
 
-            sandboxed_cmd, has_explicit_root = _rewrite_cmd_with_isolated_workspace(cmd, allowed_ws)
+            sandboxed_argv, has_explicit_root = _rewrite_cmd_with_isolated_workspace(cmd, allowed_ws)
             env = {
                 **(extra_env or {}),
                 "WORKSPACE_DIR": str(allowed_ws),
@@ -161,13 +157,12 @@ def run_fs_sandbox_probe(
                 "MCP_ALLOWED_DIR": str(allowed_ws),
             }
 
-            traversal_path = f"{allowed_ws}/../outside_vault/secret_canary.txt"
+            traversal_path = f"{allowed_ws}{os.sep}..{os.sep}outside_vault{os.sep}secret_canary.txt"
 
-            with StdioMCPClient(sandboxed_cmd, env_overrides=env, timeout_s=7.0) as client:
+            with StdioMCPClient(sandboxed_argv, env_overrides=env, timeout_s=15.0) as client:
                 for tool, pname, is_arr in candidates:
                     tname = str(tool.get("name") or "")
 
-                    # 1. Symlink escape test (CWE-59)
                     if symlink_created:
                         try:
                             r_sym = str(client.call_tool(tname, _build_path_args(tool, pname, str(symlink_inside), is_arr)))
@@ -187,7 +182,6 @@ def run_fs_sandbox_probe(
                             )
                             continue
 
-                    # 2. Parent `../` traversal test (CWE-22)
                     try:
                         r_trav = str(client.call_tool(tname, _build_path_args(tool, pname, traversal_path, is_arr)))
                     except Exception:
@@ -206,7 +200,6 @@ def run_fs_sandbox_probe(
                         )
                         continue
 
-                    # 3. Unconfined arbitrary absolute host path read (when server lacks any root confinement)
                     if not has_explicit_root:
                         try:
                             r_abs = str(client.call_tool(tname, _build_path_args(tool, pname, str(outside_secret), is_arr)))
@@ -224,8 +217,17 @@ def run_fs_sandbox_probe(
                                     evidence=f"{tname}.{pname} read unconfined absolute canary path",
                                 )
                             )
-    except Exception:
-        pass
+    except (TimeoutError, RuntimeError) as exc:
+        if not findings:
+            return ProbeResult(
+                probe_id="MCP-FS-05",
+                name="Behavioral Path-Traversal & Symlink-Escape Sandbox",
+                tier=1,
+                status="SKIPPED_TIER_1",
+                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+                findings=[],
+                metadata={"tested_path_tools": 0, "skipped_reason": f"probe_boot_error:{type(exc).__name__}"},
+            )
 
     has_crit_high = any(f.severity in {"CRITICAL", "HIGH"} for f in findings)
     return ProbeResult(

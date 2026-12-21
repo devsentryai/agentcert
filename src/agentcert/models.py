@@ -1,11 +1,14 @@
 """Canonical Pydantic models for AgentCert probes and /.well-known/agentcert.json receipts."""
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, ConfigDict, Field
 
 ProbeVerdict = Literal["PASS", "FAIL", "SKIPPED_TIER_1"]
 ReceiptTier = Literal["OSS_PUBLIC", "DEV_SELF_TEST_7D", "COMMERCIAL_CONTINUOUS"]
+SUITE_VERSION = "2026.12.3-7probe"
 
 
 class ProbeFinding(BaseModel):
@@ -26,6 +29,8 @@ class ProbeResult(BaseModel):
 
 
 class SubjectBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     domain: str
     repo_visibility: Literal["public", "private", "local"] = "local"
     repository: Optional[str] = None
@@ -35,6 +40,8 @@ class SubjectBlock(BaseModel):
 
 
 class CIProvenanceBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     oidc_issuer: Optional[str] = None
     oidc_subject: Optional[str] = None
     oidc_workflow_ref: Optional[str] = None
@@ -44,13 +51,17 @@ class CIProvenanceBlock(BaseModel):
 
 
 class LiveHeartbeatBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     last_verified_at: Optional[str] = None
     prod_manifest_match: Optional[bool] = None
 
 
 class ProbesSummaryBlock(BaseModel):
-    suite_version: str = "2026.12.2-6probe"
+    model_config = ConfigDict(extra="forbid")
+
+    suite_version: str = SUITE_VERSION
     tier_achieved: int = 1
     passed: int
     failed: int
@@ -59,6 +70,8 @@ class ProbesSummaryBlock(BaseModel):
 
 
 class SignaturesBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     payload_sha256: str
     ed25519_public_key_hex: str
     ed25519_signature_b64: str
@@ -67,6 +80,8 @@ class SignaturesBlock(BaseModel):
 
 
 class AgentCertReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     schema_version: str = "0.1.0"
     receipt_tier: ReceiptTier
     subject: SubjectBlock
@@ -77,7 +92,5 @@ class AgentCertReceipt(BaseModel):
 
     def canonical_signing_bytes(self) -> bytes:
         """Deterministic JSON representation (excluding `signatures`) for cryptographic signing."""
-        import json
-
         body = self.model_dump(exclude={"signatures"})
         return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")

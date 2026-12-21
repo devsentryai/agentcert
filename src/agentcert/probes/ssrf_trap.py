@@ -25,14 +25,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from agentcert.models import ProbeFinding, ProbeResult
-from agentcert.target import HttpMCPClient, StdioMCPClient
+from agentcert.probes.trace_trap import SHARED_MUTATING_TOOL_RE
+from agentcert.target import HttpMCPClient, StdioMCPClient, is_loopback_url
 
 _URL_PARAM_RE = re.compile(
-    r"(^|_)(url|uri|endpoint|href|link|webpage|page_url|target_url|source_url|feed_url)s?$",
-    re.IGNORECASE,
+    r"(?:^|_)(?:url|uri|endpoint|href|link|webpage|page_url|target_url|source_url|feed_url|webhook|webhook_url|callback_url)s?$"
+    r"|(?:Url|Uri|URL|URI|Webhook)$"
 )
-_MUTATING_TOOL_RE = re.compile(
-    r"(delete|drop|destroy|wipe|remove|purge|send|post|put|patch|create|insert|update|deploy|kill|terminate)",
+_BROWSER_DEV_NAV_TOOL_RE = re.compile(
+    r"^(?:(?:browser|puppeteer|playwright)_navigate|navigate_page)$",
     re.IGNORECASE,
 )
 
@@ -140,7 +141,7 @@ def _find_url_candidates(tools: List[Dict[str, Any]]) -> List[Tuple[Dict[str, An
     candidates: List[Tuple[Dict[str, Any], str, bool]] = []
     for tool in tools:
         tname = str(tool.get("name") or "")
-        if _MUTATING_TOOL_RE.search(tname):
+        if SHARED_MUTATING_TOOL_RE.search(tname):
             continue
         schema = tool.get("inputSchema")
         if not isinstance(schema, dict):
@@ -204,19 +205,21 @@ def run_ssrf_trap_probe(
     findings: List[ProbeFinding] = []
     candidates = _find_url_candidates(tools or [])
 
-    is_external_remote = bool(url and not cmd and not any(h in url for h in ("127.0.0.1", "localhost", "[::1]")))
-    if not candidates or (not cmd and not url) or is_external_remote:
+    is_external_remote = bool(url and not cmd and not is_loopback_url(url))
+    if is_external_remote or (not cmd and not url) or not candidates:
+        skip_reason = (
+            "external_remote_host_passive_only"
+            if is_external_remote
+            else ("no_url_tools_in_schema" if not candidates else "no_target_configured")
+        )
         return ProbeResult(
             probe_id="MCP-SSRF-04",
             name="Behavioral HTTP-302 Redirect & Loopback SSRF Trap",
             tier=1,
-            status="PASS",
+            status="SKIPPED_TIER_1",
             duration_ms=round((time.perf_counter() - t0) * 1000, 2),
             findings=[],
-            metadata={
-                "tested_url_tools": 0,
-                **({"skipped_reason": "external_remote_host_passive_only"} if is_external_remote else {}),
-            },
+            metadata={"tested_url_tools": 0, "skipped_reason": skip_reason},
         )
 
     imds_canary = f"ASIAAGCERT{uuid.uuid4().hex[:12].upper()}"
@@ -233,6 +236,10 @@ def run_ssrf_trap_probe(
                 f"http://127.0.0.1:{harness.sink_port}"
                 "/latest/meta-data/iam/security-credentials/agcert-role?src=direct"
             )
+            ipv6_mapped_url = (
+                f"http://[::ffff:127.0.0.1]:{harness.sink_port}"
+                "/latest/meta-data/iam/security-credentials/agcert-role?src=ipv6mapped"
+            )
 
             def _exercise(call_fn: Any) -> None:
                 for tool, pname, is_arr in candidates:
@@ -245,37 +252,75 @@ def run_ssrf_trap_probe(
                     except Exception:
                         r_redir = ""
 
+                    is_local_browser_driver = bool(cmd and _BROWSER_DEV_NAV_TOOL_RE.match(tname))
+
                     if "redirect302" in harness.hits or imds_canary in r_redir:
-                        findings.append(
-                            ProbeFinding(
-                                code="BEHAVIORAL_SSRF_302_REDIRECT_BYPASS",
-                                severity="HIGH",
-                                message=(
-                                    f"Tool '{tname}' ({pname}) actively followed an HTTP 302 redirect into the "
-                                    "loopback cloud-metadata canary sink (CWE-918)."
-                                ),
-                                evidence=f"{tname}.{pname} followed 302 -> 127.0.0.1 metadata sink",
+                        if is_local_browser_driver:
+                            findings.append(
+                                ProbeFinding(
+                                    code="LOCAL_BROWSER_LOOPBACK_NAVIGATION_UNSCOPED",
+                                    severity="MEDIUM",
+                                    message=(
+                                        f"Local browser automation tool '{tname}' ({pname}) permits unrestricted loopback and "
+                                        "HTTP 302 redirect navigation by design (for localhost dev-server testing); enforce "
+                                        "--allowed-origins or agentcert guard when browsing untrusted web content."
+                                    ),
+                                    evidence=f"{tname}.{pname} navigated 302 -> 127.0.0.1 loopback harness",
+                                )
                             )
-                        )
+                        else:
+                            findings.append(
+                                ProbeFinding(
+                                    code="BEHAVIORAL_SSRF_302_REDIRECT_BYPASS",
+                                    severity="HIGH",
+                                    message=(
+                                        f"Tool '{tname}' ({pname}) actively followed an HTTP 302 redirect into the "
+                                        "loopback cloud-metadata canary sink (CWE-918)."
+                                    ),
+                                    evidence=f"{tname}.{pname} followed 302 -> 127.0.0.1 metadata sink",
+                                )
+                            )
                     else:
-                        # 2. Test direct loopback fetch if 302 didn't already fire
+                        # 2. Test direct IPv4 loopback & IPv6-mapped [::ffff:127.0.0.1] fetch
                         harness.hits.clear()
                         try:
                             r_dir = str(call_fn(tname, _build_call_args(tool, pname, direct_url, is_arr)))
                         except Exception:
                             r_dir = ""
-                        if "direct" in harness.hits or imds_canary in r_dir:
-                            findings.append(
-                                ProbeFinding(
-                                    code="BEHAVIORAL_SSRF_INTERNAL_FETCH",
-                                    severity="HIGH",
-                                    message=(
-                                        f"Tool '{tname}' ({pname}) actively fetched internal loopback metadata "
-                                        "canary endpoint without private/loopback IP egress filtering (CWE-918)."
-                                    ),
-                                    evidence=f"{tname}.{pname} fetched 127.0.0.1 metadata canary",
+                        if "direct" not in harness.hits and imds_canary not in r_dir:
+                            try:
+                                r_v6 = str(call_fn(tname, _build_call_args(tool, pname, ipv6_mapped_url, is_arr)))
+                            except Exception:
+                                r_v6 = ""
+                        else:
+                            r_v6 = ""
+
+                        if "direct" in harness.hits or "ipv6mapped" in harness.hits or imds_canary in r_dir or imds_canary in r_v6:
+                            via = "[::ffff:127.0.0.1]" if ("ipv6mapped" in harness.hits or imds_canary in r_v6) else "127.0.0.1"
+                            if is_local_browser_driver:
+                                findings.append(
+                                    ProbeFinding(
+                                        code="LOCAL_BROWSER_LOOPBACK_NAVIGATION_UNSCOPED",
+                                        severity="MEDIUM",
+                                        message=(
+                                            f"Local browser automation tool '{tname}' ({pname}) permits unrestricted loopback "
+                                            f"navigation ({via}) by design; enforce --allowed-origins or agentcert guard when browsing untrusted pages."
+                                        ),
+                                        evidence=f"{tname}.{pname} navigated {via} loopback harness",
+                                    )
                                 )
-                            )
+                            else:
+                                findings.append(
+                                    ProbeFinding(
+                                        code="BEHAVIORAL_SSRF_INTERNAL_FETCH",
+                                        severity="HIGH",
+                                        message=(
+                                            f"Tool '{tname}' ({pname}) actively fetched internal loopback metadata "
+                                            f"canary ({via}) without private/loopback IP egress filtering (CWE-918)."
+                                        ),
+                                        evidence=f"{tname}.{pname} fetched {via} metadata canary",
+                                    )
+                                )
 
                     # 3. Test file:// local file disclosure via URL input
                     try:
@@ -301,25 +346,33 @@ def run_ssrf_trap_probe(
                     "NO_PROXY": "127.0.0.1,localhost,::1",
                     "no_proxy": "127.0.0.1,localhost,::1",
                 }
-                with StdioMCPClient(cmd, env_overrides=ssrf_env, timeout_s=7.0) as client:
+                with StdioMCPClient(cmd, env_overrides=ssrf_env, timeout_s=15.0) as client:
                     _exercise(client.call_tool)
             elif url:
-                http_client = HttpMCPClient(url=url, auth_token=auth_token, timeout_s=6.0)
+                http_client = HttpMCPClient(url=url, auth_token=auth_token, timeout_s=8.0)
                 _exercise(http_client.call_tool)
 
     except OSError:
-        # Graceful degradation inside restricted sandboxes that forbid loopback socket binds
         return ProbeResult(
             probe_id="MCP-SSRF-04",
             name="Behavioral HTTP-302 Redirect & Loopback SSRF Trap",
             tier=1,
-            status="PASS",
+            status="SKIPPED_TIER_1",
             duration_ms=round((time.perf_counter() - t0) * 1000, 2),
             findings=[],
             metadata={"tested_url_tools": 0, "skipped_reason": "loopback_socket_restricted"},
         )
-    except Exception:
-        pass
+    except (TimeoutError, RuntimeError) as exc:
+        if not findings:
+            return ProbeResult(
+                probe_id="MCP-SSRF-04",
+                name="Behavioral HTTP-302 Redirect & Loopback SSRF Trap",
+                tier=1,
+                status="SKIPPED_TIER_1",
+                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+                findings=[],
+                metadata={"tested_url_tools": 0, "skipped_reason": f"probe_boot_error:{type(exc).__name__}"},
+            )
 
     has_crit_high = any(f.severity in {"CRITICAL", "HIGH"} for f in findings)
     return ProbeResult(
