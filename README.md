@@ -98,6 +98,20 @@ uvx devsentry-agentcert inspect https://vendor.example.com \
 uvx devsentry-agentcert serve --port 8787
 ```
 
+### 6. Run AgentCert as a Read-Only MCP Server (`agentcert mcp`)
+Connect `AgentCert` directly inside Claude Desktop, Claude Code, Cursor, or LobeHub (`stdio` transport) to query the 51-server security/token benchmark (`lookup_mcp_benchmark`), run static zero-exec workstation `mcp.json` audits (`audit_local_mcp_configs`), and verify Ed25519 security receipts (`inspect_security_receipt`):
+
+```json
+{
+  "mcpServers": {
+    "devsentry-agentcert": {
+      "command": "uvx",
+      "args": ["devsentry-agentcert", "mcp"]
+    }
+  }
+}
+```
+
 ---
 
 ## December 2026: Empirical MCP Benchmark & Security Advisories
@@ -106,9 +120,9 @@ We benchmarked **51 open-source & commercial vendor MCP configurations** (`49` p
 
 | Posture | Count | Summary |
 | :--- | :---: | :--- |
-| **Verified Tool Schemas** | `27` | • **`@upstash/context7-mcp`** (`stdio` & `https://mcp.context7.com/mcp`), **GitHub Remote MCP (`api.githubcopilot.com/mcp/`)**, **Stripe Remote MCP (`mcp.stripe.com`)**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`@pulumi/mcp-server`**, **`mongodb-mcp-server`**, **`awslabs.aws-documentation-mcp-server`**, **`server-filesystem`**, **`mcp-server-git`**, and 14 additional verified packages. |
+| **Verified Tool Schemas** | `26` | • **`@upstash/context7-mcp`** (`stdio` & `https://mcp.context7.com/mcp`), **GitHub Remote MCP (`api.githubcopilot.com/mcp/`)**, **Stripe Remote MCP (`mcp.stripe.com`)**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`@pulumi/mcp-server`**, **`mongodb-mcp-server`**, **`awslabs.aws-documentation-mcp-server`**, **`server-filesystem`**, **`mcp-server-git`**, and 13 additional verified packages. |
 | **Fail-Closed OAuth 2.1 / HTTP 401 Gates** | `5` | • Remote SaaS Streamable-HTTP endpoints enforcing mandatory `HTTP 401` + RFC 9728 OAuth 2.1 Protected Resource Metadata before exposing any tools (`mcp.linear.app`, `mcp.notion.com`, `mcp.sentry.dev`, `mcp.vercel.com`, `mcp.paypal.com`). |
-| **Runtime Scoping Advised** | `16` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
+| **Runtime Scoping Advised** | `17` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
 | **Coordinated Disclosures** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — Archived/EOL npm)**: Credential reflection in network-failure error output (`CWE-209`).<br>• **`DS-ADV-2026-002` & `DS-ADV-2026-003` (`[Active Vendor CVD Embargo]`)**: All vendor, package, classification, and reproduction details withheld pending upstream patch release and vendor pre-publication review. |
 
 ---

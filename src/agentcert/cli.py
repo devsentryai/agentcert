@@ -409,6 +409,42 @@ def cmd_demo(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(_args: argparse.Namespace) -> int:
+    """Runs AgentCert as a read-only zero-egress stdio MCP server for Claude Code, Cursor & LobeHub."""
+    from agentcert.mcp_server import run_mcp_stdio_server
+
+    return run_mcp_stdio_server()
+
+
+def _maybe_dispatch_piped_mcp() -> Optional[int]:
+    """Auto-detects MCP hosts/validators (such as LobeHub) that invoke `agentcert` with `args: []` over stdio."""
+    if sys.stdin.isatty():
+        return None
+    import queue
+    import threading
+
+    q: "queue.Queue[bytes]" = queue.Queue()
+
+    def _peek() -> None:
+        try:
+            q.put(sys.stdin.buffer.readline())
+        except Exception:
+            q.put(b"")
+
+    t = threading.Thread(target=_peek, daemon=True)
+    t.start()
+    try:
+        first_line = q.get(timeout=1.5)
+    except queue.Empty:
+        return None
+    stripped = first_line.lstrip()
+    if stripped.startswith(b"{") or stripped.lower().startswith(b"content-length:"):
+        from agentcert.mcp_server import run_mcp_stdio_server
+
+        return run_mcp_stdio_server(initial_line=first_line)
+    return None
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="agentcert", description="Zero-egress AI & MCP exploit crash-tester & trust-receipt CLI.")
     sub = parser.add_subparsers(dest="subcommand", required=True)
@@ -480,6 +516,18 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_demo = sub.add_parser("demo", help="Run 5-second live vulnerable vs. hardened + rug-pull demo.")
     p_demo.set_defaults(func=cmd_demo)
+
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Run AgentCert as a read-only zero-egress stdio MCP server (for Claude Code, Cursor & LobeHub).",
+    )
+    p_mcp.set_defaults(func=cmd_mcp)
+
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if not raw_argv and argv is None:
+        mcp_rc = _maybe_dispatch_piped_mcp()
+        if mcp_rc is not None:
+            return mcp_rc
 
     parsed = parser.parse_args(argv)
     return int(parsed.func(parsed))

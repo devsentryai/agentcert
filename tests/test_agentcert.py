@@ -776,3 +776,67 @@ def test_rfc9728_www_authenticate_resource_metadata_discovery() -> None:
     assert p7.metadata.get("rfc9728_header_hint") is True
     assert p7.metadata.get("rfc9728_protected_resource") is True
     assert p7.metadata.get("authorization_servers_count") == 1
+
+
+def test_mcp_stdio_server_and_self_verification(tmp_path: Path) -> None:
+    import subprocess
+    from agentcert.mcp_server import handle_mcp_request
+
+    init_res = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+    assert init_res is not None
+    assert init_res["result"]["serverInfo"]["name"] == "devsentry-agentcert"
+
+    tools_res = handle_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert tools_res is not None
+    tool_names = [t["name"] for t in tools_res["result"]["tools"]]
+    assert tool_names == ["lookup_mcp_benchmark", "audit_local_mcp_configs", "inspect_security_receipt"]
+
+    call_res = handle_mcp_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "lookup_mcp_benchmark", "arguments": {"query": "stripe"}},
+        }
+    )
+    assert call_res is not None
+    assert call_res["result"]["isError"] is False
+    stripe_payload = json.loads(call_res["result"]["content"][0]["text"])
+    assert stripe_payload["ok"] is True
+    assert any("stripe" in m.get("slug", "") for m in stripe_payload["matches"])
+
+    prompts_res = handle_mcp_request({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"})
+    assert prompts_res is not None and len(prompts_res["result"]["prompts"]) == 2
+
+    res_list = handle_mcp_request({"jsonrpc": "2.0", "id": 5, "method": "resources/list"})
+    assert res_list is not None and len(res_list["result"]["resources"]) == 1
+
+    # Verify zero-arg piped invocation (`agentcert` with `args: []`, matching LobeHub's auto-validator)
+    rpc_input = (
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        + "\n"
+    ).encode("utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-m", "agentcert.cli"],
+        input=rpc_input,
+        capture_output=True,
+        timeout=10.0,
+        check=True,
+    )
+    lines = [json.loads(ln) for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+    assert len(lines) == 2
+    assert lines[0]["result"]["serverInfo"]["name"] == "devsentry-agentcert"
+    assert len(lines[1]["result"]["tools"]) == 3
+
+    # Dogfood AgentCert's own 7-probe suite against `agentcert mcp`: must pass with 0 findings
+    receipt, self_results = execute_verification(
+        cmd=[sys.executable, "-m", "agentcert.cli", "mcp"],
+        domain="devsentry.ai",
+    )
+    assert receipt.probes_summary.failed == 0
+    for pr in self_results:
+        assert pr.status in {"PASS", "SKIPPED_TIER_1"}
+        assert pr.findings == [], f"Unexpected finding on agentcert mcp ({pr.probe_id}): {pr.findings}"
+

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "devsentry-agentcert"
-version = "0.2.3"
+version = "0.2.4"
 description = "Zero-egress MCP & AI agent crash-tester, cryptographic receipt signer, and stdio runtime lockfile/SSRF firewall."
 readme = "README.md"
 license = "Apache-2.0"
@@ -27,6 +27,7 @@ dev = ["pytest>=7.4.0", "tiktoken>=0.7.0"]
 [project.scripts]
 agentcert = "agentcert.cli:main"
 devsentry-agentcert = "agentcert.cli:main"
+devsentry-agentcert-mcp = "agentcert.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
