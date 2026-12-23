@@ -784,7 +784,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
             <div style="padding:18px 18px;display:flex;flex-direction:column;gap:10px;">
               <div style="font-size:15px;font-weight:700;color:#0f172a;">Credential Reflection in Error Output of Archived <code>@modelcontextprotocol/server-google-maps@0.6.2</code></div>
               <p style="font-size:13px;color:#334155;line-height:1.6;">
-                Although archived upstream, <code>@modelcontextprotocol/server-google-maps@0.6.2</code> remains installable from npm without a deprecation banner. Network transport failures can reflect environment credential strings inside tool error messages. An upstream npm deprecation warning has been requested; teams still running the package locally can wrap execution with <code>uvx devsentry-agentcert guard</code> for automatic environment-secret redaction.
+                Although archived upstream with a generic EOL notice, <code>@modelcontextprotocol/server-google-maps@0.6.2</code> remains installable on npm and executes silently via <code>npx -y</code> without any GHSA or <code>npm audit</code> security advisory. Network transport failures can reflect environment credential strings inside tool error messages (<code>CWE-209</code>). An upstream GitHub Security Advisory has been filed; teams still running the package locally can wrap execution with <code>uvx devsentry-agentcert guard</code> for automatic environment-secret redaction.
               </p>
             </div>
           </div>

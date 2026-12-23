@@ -98,15 +98,28 @@ uvx devsentry-agentcert inspect https://vendor.example.com \
 uvx devsentry-agentcert serve --port 8787
 ```
 
-### 6. Run AgentCert as a Read-Only MCP Server (`agentcert mcp`)
-Connect `AgentCert` directly inside Claude Desktop, Claude Code, Cursor, or LobeHub (`stdio` transport) to query the 51-server security/token benchmark (`lookup_mcp_benchmark`), run static zero-exec workstation `mcp.json` audits (`audit_local_mcp_configs`), and verify Ed25519 security receipts (`inspect_security_receipt`):
+### 6. Run AgentCert as a Read-Only MCP Server (`devsentry-agentcert-mcp` / `agentcert mcp`)
+Connect `AgentCert` directly inside Claude Desktop, Claude Code, Cursor, or LobeHub (`stdio` transport) to query the 51-server security/token benchmark (`lookup_mcp_benchmark`), run static zero-exec workstation `mcp.json` audits (`audit_local_mcp_configs`), and verify Ed25519 security receipts (`inspect_security_receipt`).
 
+**Option A — Standard `pip install devsentry-agentcert`:**
+```json
+{
+  "mcpServers": {
+    "devsentry-agentcert": {
+      "command": "devsentry-agentcert-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+**Option B — Zero-install via `uvx` (requires `uv`):**
 ```json
 {
   "mcpServers": {
     "devsentry-agentcert": {
       "command": "uvx",
-      "args": ["devsentry-agentcert", "mcp"]
+      "args": ["--from", "devsentry-agentcert", "devsentry-agentcert-mcp"]
     }
   }
 }
