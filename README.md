@@ -4,6 +4,7 @@
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Zero Cloud Egress](https://img.shields.io/badge/privacy-zero--egress%20local-10b981.svg)](#7-probe-zero-config-behavioral-static--session-binding-engine)
+[![Glama MCP Score](https://glama.ai/mcp/servers/devsentryai/agentcert/badges/score.svg)](https://glama.ai/mcp/servers/devsentryai/agentcert)
 [![Benchmark](https://img.shields.io/badge/registry-51%20MCP%20configs%20audited-38bdf8.svg)](#december-2026-empirical-mcp-benchmark--security-advisories)
 
 `AgentCert` is an open-source zero-egress security crash-tester, Ed25519 receipt verifier, and `stdio` runtime lockfile/SSRF firewall (`agentcert guard`) for **Model Context Protocol (MCP)** servers and enterprise AI agents.
@@ -124,6 +125,11 @@ Connect `AgentCert` directly inside Claude Desktop, Claude Code, Cursor, or Lobe
   }
 }
 ```
+
+#### Try Online on Glama MCP Directory & Inspector
+You can inspect **[devsentryai/agentcert on Glama](https://glama.ai/mcp/servers/devsentryai/agentcert)** before installing locally to:
+- Browse the server's read-only tool schemas (`audit_local_mcp_configs`, `lookup_mcp_benchmark`, `inspect_security_receipt`) and quality score.
+- Test tool calls interactively using the **[Glama MCP Inspector](https://glama.ai/mcp/inspector)**.
 
 ---
 
