@@ -33,7 +33,7 @@ _URL_PARAM_RE = re.compile(
     r"|(?:Url|Uri|URL|URI|Webhook)$"
 )
 _BROWSER_DEV_NAV_TOOL_RE = re.compile(
-    r"^(?:(?:browser|puppeteer|playwright)_navigate|navigate_page)$",
+    r"^(?:(?:browser|puppeteer|playwright)_(?:navigate|new_page|open)|navigate_page|new_page)$",
     re.IGNORECASE,
 )
 
@@ -200,6 +200,7 @@ def run_ssrf_trap_probe(
     auth_token: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     extra_env: Optional[Dict[str, str]] = None,
+    clean_base_env: bool = False,
 ) -> ProbeResult:
     t0 = time.perf_counter()
     findings: List[ProbeFinding] = []
@@ -346,7 +347,7 @@ def run_ssrf_trap_probe(
                     "NO_PROXY": "127.0.0.1,localhost,::1",
                     "no_proxy": "127.0.0.1,localhost,::1",
                 }
-                with StdioMCPClient(cmd, env_overrides=ssrf_env, timeout_s=15.0) as client:
+                with StdioMCPClient(cmd, env_overrides=ssrf_env, timeout_s=15.0, clean_base_env=clean_base_env) as client:
                     _exercise(client.call_tool)
             elif url:
                 http_client = HttpMCPClient(url=url, auth_token=auth_token, timeout_s=8.0)

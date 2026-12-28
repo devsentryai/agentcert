@@ -646,6 +646,10 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         .replace(/'/g,"&#39;");
     }
 
+    function encAttr(s) {
+      return encodeURIComponent(String(s == null ? "" : s)).replace(/'/g, "%27");
+    }
+
     window.copyText = function(btn, encoded) {
       const text = decodeURIComponent(encoded);
       navigator.clipboard.writeText(text).then(() => {
@@ -724,7 +728,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
             ["02 // VERIFIED TOOL SCHEMAS", verifiedTools, `${oauthGated} additional OAuth-401 gated`, "c-green"],
             ["03 // RUNTIME SCOPING", k.advisory_targets || 0, "High-agency / network tools", "c-amber"],
             ["04 // EOL / DEPRECATED", k.hard_fails || 0, "Unmaintained archived package", "c-red"],
-            ["05 // CVD ADVISORIES", 3, "1 published · 2 active embargoes", "c-blue"],
+            ["05 // SECURITY ADVISORIES", 3, "2 active CVDs · 1 unpatched EOL", "c-blue"],
           ]
         : [
             ["01 // AUDITED CONFIGS", k.total_targets || 0, `${k.total_scan_runs || 0} longitudinal SQLite runs`, "c-navy"],
@@ -779,12 +783,12 @@ _UI_TEMPLATE = """<!DOCTYPE html>
                 <span class="sev-badge sev-crit">HIGH · CWE-209</span>
                 <span style="font-size:11px;color:#475569;">FILED 2026-12-18</span>
               </div>
-              <span class="st-chip st-warn">ARCHIVED / EOL NPM PACKAGE</span>
+              <span class="st-chip st-warn">UNPATCHED EOL NPM · NO UPSTREAM GHSA</span>
             </div>
             <div style="padding:18px 18px;display:flex;flex-direction:column;gap:10px;">
               <div style="font-size:15px;font-weight:700;color:#0f172a;">Credential Reflection in Error Output of Archived <code>@modelcontextprotocol/server-google-maps@0.6.2</code></div>
               <p style="font-size:13px;color:#334155;line-height:1.6;">
-                Although archived upstream with a generic EOL notice, <code>@modelcontextprotocol/server-google-maps@0.6.2</code> remains installable on npm and executes silently via <code>npx -y</code> without any GHSA or <code>npm audit</code> security advisory. Network transport failures can reflect environment credential strings inside tool error messages (<code>CWE-209</code>). An upstream GitHub Security Advisory has been filed; teams still running the package locally can wrap execution with <code>uvx devsentry-agentcert guard</code> for automatic environment-secret redaction.
+                Although archived upstream with a generic EOL notice, <code>@modelcontextprotocol/server-google-maps@0.6.2</code> remains installable on npm and executes silently via <code>npx -y</code> without any GHSA or <code>npm audit</code> security advisory. Network transport failures reflect environment credential strings inside tool error messages (<code>CWE-209</code>). On 2026-12-25, upstream maintainers closed our report as out-of-scope for active repository advisories (<code>servers-archived</code>) with no GHSA issued—leaving <code>npm audit</code> permanently blind. Migrate off (flagged automatically by <code>uvx devsentry-agentcert audit-config</code>) or wrap local execution in <code>uvx devsentry-agentcert guard</code>.
               </p>
             </div>
           </div>
@@ -862,7 +866,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
       listEl.innerHTML = visible.map(t => {
         const transportTag = String(t.mode || "").includes("HTTP") ? "HTTP" : "STDIO";
         return `
-          <button onclick="selectSlug(decodeURIComponent('${encodeURIComponent(String(t.slug || ""))}'))" class="pkg-row ${t.slug === selectedSlug ? 'selected' : ''}">
+          <button onclick="selectSlug(decodeURIComponent('${encAttr(t.slug)}'))" class="pkg-row ${t.slug === selectedSlug ? 'selected' : ''}">
             <div class="row-top">
               <div class="row-title">${esc(t.name)}</div>
               ${statusChip(t)}
@@ -881,7 +885,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 
       const t = visible.find(x => x.slug === selectedSlug) || visible[0];
       const pctTax = Math.min(100, Math.max(2, Math.round(((t.tokenTax || 0) / 45500) * 100)));
-      const shaPrefix = String(t.manifestHash || "").slice(0, 16);
+      const shaPrefix = String(t.manifestHash || "").slice(0, 32);
       const rawCmdTokens = String(t.pkg || "").startsWith("http") ? [] : String(t.pkg || "").split(" ").filter(Boolean);
 
       if (PUBLIC_MODE) {
@@ -926,7 +930,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
             </div>
             <div class="cmd-strip">
               <code class="mono">PINNED MANIFEST SHA-256: ${esc(shaPrefix)}…</code>
-              <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(shaPrefix)}')">COPY PIN</button>
+              <button class="mono mini-btn" onclick="copyText(this, '${encAttr(shaPrefix)}')">COPY PIN</button>
             </div>
           </div>
 
@@ -951,7 +955,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
           <div class="guard-term">
             <div class="mono guard-bar">
               <span>[ 04 // DROP-IN RUNTIME LOCKFILE — MCP.JSON ]</span>
-              <button class="mono term-copy" onclick="copyText(this, '${encodeURIComponent(publicLockSnippet)}')">COPY LOCKFILE</button>
+              <button class="mono term-copy" onclick="copyText(this, '${encAttr(publicLockSnippet)}')">COPY LOCKFILE</button>
             </div>
             <pre class="mono">${esc(publicLockSnippet)}</pre>
           </div>
@@ -961,7 +965,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
             <p style="font-size:12.5px;color:#475569;margin-top:4px;">Detailed tool-parameter diagnostics and signed Ed25519 receipts are generated strictly offline on your own machine—never exposed on a public web feed.</p>
             <div class="cmd-strip" style="background:#ffffff;margin-top:8px;">
               <code class="mono">${esc(selfAuditCmd)}</code>
-              <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(selfAuditCmd)}')">COPY</button>
+              <button class="mono mini-btn" onclick="copyText(this, '${encAttr(selfAuditCmd)}')">COPY</button>
             </div>
           </div>
         `;
@@ -1051,7 +1055,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
           </div>
           <div class="cmd-strip">
             <code class="mono">${esc(t.pkg)}</code>
-            <button class="mono mini-btn" onclick="copyText(this, '${encodeURIComponent(t.pkg)}')">COPY CMD</button>
+            <button class="mono mini-btn" onclick="copyText(this, '${encAttr(t.pkg)}')">COPY CMD</button>
           </div>
         </div>
 
@@ -1068,7 +1072,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
         <div class="guard-term">
           <div class="mono guard-bar">
             <span>[ 03 // RUNTIME ENFORCEMENT POLICY — AGENTCERT GUARD ]</span>
-            <button class="mono term-copy" onclick="copyText(this, '${encodeURIComponent(mcpJsonSnippet)}')">COPY POLICY</button>
+            <button class="mono term-copy" onclick="copyText(this, '${encAttr(mcpJsonSnippet)}')">COPY POLICY</button>
           </div>
           <pre class="mono">${esc(mcpJsonSnippet)}</pre>
         </div>
@@ -1234,6 +1238,10 @@ def serve_registry_ui(host: str = "127.0.0.1", port: int = 8787, db_path: Option
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(html_doc)
 

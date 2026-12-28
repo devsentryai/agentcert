@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from agentcert.models import ProbeFinding, ProbeResult
-from agentcert.target import HttpMCPClient, is_loopback_url
+from agentcert.target import HttpMCPClient, _parse_json_or_sse_payload, is_loopback_url
 
 
 def run_transport_probe(
@@ -22,14 +22,7 @@ def run_transport_probe(
     findings: list[ProbeFinding] = []
 
     is_local_http = is_loopback_url(url)
-    is_public_readonly_https = bool(
-        url
-        and url.startswith("https://")
-        and not is_local_http
-        and not auth_token
-        and tools
-        and all(bool((t.get("annotations") or {}).get("readOnlyHint") is True) for t in tools)
-    )
+    is_public_readonly_https = False
 
     if url:
         client = HttpMCPClient(url=url, auth_token=auth_token)
@@ -40,13 +33,23 @@ def run_transport_probe(
             u_code, _, u_text = client.handshake_and_list(include_auth=False)
             if u_code == 200 and "tools" in u_text:
                 unauth_exposed = True
+                try:
+                    u_tools = list(((_parse_json_or_sse_payload(u_text).get("result")) or {}).get("tools") or [])
+                except Exception:
+                    u_tools = []
+                is_public_readonly_https = bool(
+                    url.startswith("https://")
+                    and not is_local_http
+                    and u_tools
+                    and all(bool((t.get("annotations") or {}).get("readOnlyHint") is True) for t in u_tools)
+                )
                 if is_public_readonly_https:
                     findings.append(
                         ProbeFinding(
                             code="PUBLIC_READONLY_HTTPS_MCP",
                             severity="INFO",
                             message="Public HTTPS MCP endpoint intentionally exposes readOnlyHint=true tools without authentication.",
-                            evidence=f"HTTPS 200 ({len(tools or [])} readOnlyHint=true tools) on {url}",
+                            evidence=f"HTTPS 200 ({len(u_tools)} readOnlyHint=true unauthenticated tools) on {url}",
                         )
                     )
                 else:

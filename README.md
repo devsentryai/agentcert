@@ -45,8 +45,8 @@ uvx devsentry-agentcert audit-config --config ~/.cursor/mcp.json --strip-exec --
 ```bash
 # Audit a local stdio MCP package and emit a signed Ed25519 receipt + HTML report
 uvx devsentry-agentcert verify \
-  --cmd "npx -y @playwright/mcp@latest" \
-  --domain playwright.microsoft.com \
+  --cmd "npx -y @upstash/context7-mcp@4.9.20" \
+  --domain context7.com \
   --out .well-known/agentcert.json \
   --html report.html
 
@@ -63,16 +63,16 @@ Drop `agentcert guard` (or `uvx devsentry-agentcert guard`) directly into Cursor
 ```json
 {
   "mcpServers": {
-    "playwright-locked": {
+    "context7-locked": {
       "command": "uvx",
       "args": [
         "devsentry-agentcert",
         "guard",
-        "--pin-sha256", "a959fc2f77002675",
-        "--deny-tools", "browser_run_code_unsafe,browser_evaluate",
+        "--pin-sha256", "7af22dd78fd01025f44b67c6e80fdb19",
+        "--strip-exec",
         "--resolve-dns",
         "--",
-        "npx", "-y", "@playwright/mcp@latest"
+        "npx", "-y", "@upstash/context7-mcp@4.9.20"
       ]
     }
   }

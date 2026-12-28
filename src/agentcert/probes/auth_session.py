@@ -94,12 +94,14 @@ def _parse_json_or_sse(body_text: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _has_tools_result(body_text: str) -> bool:
+def _extract_tool_names(body_text: str) -> Optional[set[str]]:
     obj = _parse_json_or_sse(body_text)
     if not obj:
-        return False
+        return None
     res = obj.get("result")
-    return isinstance(res, dict) and isinstance(res.get("tools"), list)
+    if not isinstance(res, dict) or not isinstance(res.get("tools"), list):
+        return None
+    return {str(t.get("name", "")) for t in res["tools"] if isinstance(t, dict)}
 
 
 def extract_www_authenticate_resource_metadata_url(www_auth: str) -> Optional[str]:
@@ -140,6 +142,126 @@ def _build_rfc9728_candidate_urls(mcp_url: str, www_auth: str, is_local: bool) -
         if c not in deduped:
             deduped.append(c)
     return deduped
+
+
+def _build_rfc8414_as_candidate_urls(issuer_url: str, is_local: bool) -> List[str]:
+    """Builds RFC 8414 §3 / OIDC Authorization Server metadata discovery URLs for an issuer."""
+    parsed = urllib.parse.urlparse((issuer_url or "").strip())
+    if not parsed.scheme or not parsed.netloc:
+        return []
+    scheme_ok = (parsed.scheme == "https") or (is_local and parsed.scheme in {"http", "https"})
+    if not scheme_ok:
+        return []
+    if not is_local and check_url_ssrf_violation(issuer_url, resolve_dns=False) is not None:
+        return []
+
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    clean_path = (parsed.path or "").rstrip("/")
+    cands: List[str] = []
+    if clean_path and clean_path != "/":
+        cands.append(f"{origin}/.well-known/oauth-authorization-server{clean_path}")
+        cands.append(f"{origin}{clean_path}/.well-known/openid-configuration")
+    cands.append(f"{origin}/.well-known/oauth-authorization-server")
+    cands.append(f"{origin}/.well-known/openid-configuration")
+
+    out: List[str] = []
+    for u in cands:
+        if u not in out:
+            out.append(u)
+    return out
+
+
+def _audit_rfc8414_as_metadata(
+    hc: httpx.Client,
+    issuer_url: str,
+    is_local: bool,
+    meta: Dict[str, Any],
+    findings: List[ProbeFinding],
+) -> None:
+    """Passively inspects RFC 8414 / OIDC Authorization Server metadata for OAuth 2.1 MCP posture."""
+    meta["oauth_as_metadata_found"] = False
+    for as_meta_url in _build_rfc8414_as_candidate_urls(issuer_url, is_local=is_local):
+        try:
+            resp = hc.get(as_meta_url, headers={"Accept": "application/json"})
+            if resp.status_code in {301, 302, 307, 308}:
+                loc = resp.headers.get("location", "")
+                next_u = urllib.parse.urljoin(as_meta_url, loc) if loc else ""
+                p_next = urllib.parse.urlparse(next_u)
+                next_ok = (p_next.scheme == "https") or (is_local and p_next.scheme in {"http", "https"})
+                if next_u and next_ok and (is_local or check_url_ssrf_violation(next_u, resolve_dns=False) is None):
+                    resp = hc.get(next_u, headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                continue
+            as_json = resp.json()
+            if not isinstance(as_json, dict) or not (
+                "authorization_endpoint" in as_json or "token_endpoint" in as_json or "issuer" in as_json
+            ):
+                continue
+
+            meta["oauth_as_metadata_found"] = True
+            meta["oauth_as_metadata_url"] = as_meta_url
+
+            pkce_raw = as_json.get("code_challenge_methods_supported")
+            if isinstance(pkce_raw, list):
+                pkce_methods = [str(x) for x in pkce_raw]
+                meta["pkce_methods_supported"] = pkce_methods
+                meta["pkce_s256_supported"] = "S256" in pkce_methods
+                if as_json.get("authorization_endpoint") and "S256" not in pkce_methods:
+                    findings.append(
+                        ProbeFinding(
+                            code="OAUTH_PKCE_S256_NOT_SUPPORTED",
+                            severity="HIGH",
+                            message="OAuth Authorization Server metadata omits mandatory OAuth 2.1 PKCE S256 support (CWE-345).",
+                            evidence=f"code_challenge_methods_supported={pkce_methods}",
+                        )
+                    )
+                elif "plain" in pkce_methods:
+                    findings.append(
+                        ProbeFinding(
+                            code="OAUTH_PKCE_PLAIN_DOWNGRADE_ENABLED",
+                            severity="MEDIUM",
+                            message="OAuth Authorization Server advertises deprecated PKCE 'plain' challenge method alongside S256.",
+                            evidence=f"code_challenge_methods_supported={pkce_methods}",
+                        )
+                    )
+            else:
+                meta["pkce_s256_supported"] = None
+
+            dcr_exposed = bool(as_json.get("registration_endpoint"))
+            cimd_supported = bool(as_json.get("client_id_metadata_document_supported"))
+            meta["dcr_endpoint_exposed"] = dcr_exposed
+            meta["cimd_supported"] = cimd_supported
+            if cimd_supported and not dcr_exposed:
+                meta["oauth_client_registration_mode"] = "cimd_only"
+            elif cimd_supported and dcr_exposed:
+                meta["oauth_client_registration_mode"] = "cimd_and_dcr"
+            elif dcr_exposed:
+                meta["oauth_client_registration_mode"] = "open_dcr"
+            else:
+                meta["oauth_client_registration_mode"] = "pre_registered_only"
+
+            grants = [str(g) for g in (as_json.get("grant_types_supported") or []) if isinstance(g, str)]
+            resp_types = [str(rt) for rt in (as_json.get("response_types_supported") or []) if isinstance(rt, str)]
+            deprecated_grants: List[str] = []
+            for g in grants:
+                if g in {"implicit", "password"}:
+                    deprecated_grants.append(f"grant:{g}")
+            for rt in resp_types:
+                if "token" in rt.split():
+                    deprecated_grants.append(f"response_type:{rt}")
+            if deprecated_grants:
+                meta["deprecated_oauth2_grants"] = deprecated_grants
+                findings.append(
+                    ProbeFinding(
+                        code="OAUTH21_DEPRECATED_GRANT_ADVERTISED",
+                        severity="MEDIUM",
+                        message="OAuth Authorization Server advertises OAuth 2.0 implicit or password grant types prohibited in OAuth 2.1.",
+                        evidence=", ".join(deprecated_grants[:4]),
+                    )
+                )
+            break
+        except Exception:
+            continue
 
 
 def run_auth_session_probe(
@@ -215,9 +337,39 @@ def run_auth_session_probe(
                             ):
                                 meta["rfc9728_protected_resource"] = True
                                 meta["rfc9728_metadata_url"] = wk_url
+                                res_id = str(wk_json.get("resource") or "").strip()
+                                if res_id:
+                                    meta["rfc9728_resource"] = res_id
+                                    p_mcp = urllib.parse.urlparse(url)
+                                    p_res = urllib.parse.urlparse(res_id)
+                                    meta["rfc9728_resource_origin_match"] = (
+                                        (p_mcp.scheme, p_mcp.netloc.lower()) == (p_res.scheme, p_res.netloc.lower())
+                                    )
+                                bearer_methods = wk_json.get("bearer_methods_supported")
+                                if isinstance(bearer_methods, list):
+                                    bm_list = [str(x) for x in bearer_methods]
+                                    meta["bearer_methods_supported"] = bm_list
+                                    if "query" in bm_list:
+                                        findings.append(
+                                            ProbeFinding(
+                                                code="OAUTH_BEARER_QUERY_PARAM_SUPPORTED",
+                                                severity="MEDIUM",
+                                                message="Protected Resource Metadata advertises 'query' Bearer token transport, risking token leakage in URL logs and Referer headers (CWE-598).",
+                                                evidence=f"bearer_methods_supported={bm_list}",
+                                            )
+                                        )
                                 auth_srvs = wk_json.get("authorization_servers")
                                 if isinstance(auth_srvs, list):
                                     meta["authorization_servers_count"] = len(auth_srvs)
+                                    if auth_srvs and isinstance(auth_srvs[0], str):
+                                        meta["primary_authorization_server"] = auth_srvs[0]
+                                        _audit_rfc8414_as_metadata(
+                                            hc=hc,
+                                            issuer_url=auth_srvs[0],
+                                            is_local=is_local,
+                                            meta=meta,
+                                            findings=findings,
+                                        )
                                 break
                     except Exception:
                         continue
@@ -241,13 +393,26 @@ def run_auth_session_probe(
             meta["issued_session_id"] = bool(sid)
 
             if auth_init.status_code < 400 and sid:
+                # On dual-mode public+authenticated servers (unauth_status == 200), record anonymous public tools
+                # so downgrading to anonymous public tools when Authorization is stripped is not confused with retaining privileged session state.
+                unauth_baseline_tools: set[str] = set()
+                if meta.get("unauth_status") == 200:
+                    try:
+                        u_st, _, u_txt = HttpMCPClient(url=url, auth_token=None, timeout_s=5.0).handshake_and_list(include_auth=False)
+                        if u_st == 200:
+                            unauth_baseline_tools = _extract_tool_names(u_txt) or set()
+                            meta["dual_mode_anonymous_tools_count"] = len(unauth_baseline_tools)
+                    except Exception:
+                        unauth_baseline_tools = set()
+
                 no_auth_list = client.raw_post(
                     "tools/list",
                     {},
                     headers={"Mcp-Session-Id": sid},
                     include_auth=False,
                 )
-                if no_auth_list.status_code == 200 and _has_tools_result(no_auth_list.text):
+                no_auth_tools = _extract_tool_names(no_auth_list.text) if no_auth_list.status_code == 200 else None
+                if no_auth_tools is not None and (meta.get("unauth_status") != 200 or bool(no_auth_tools - unauth_baseline_tools)):
                     findings.append(
                         ProbeFinding(
                             code="SESSION_ID_UNBOUND_NO_AUTH",
@@ -269,7 +434,8 @@ def run_auth_session_probe(
                     },
                     include_auth=False,
                 )
-                if wrong_tok_list.status_code == 200 and _has_tools_result(wrong_tok_list.text):
+                wrong_tok_tools = _extract_tool_names(wrong_tok_list.text) if wrong_tok_list.status_code == 200 else None
+                if wrong_tok_tools is not None and (meta.get("unauth_status") != 200 or bool(wrong_tok_tools - unauth_baseline_tools)):
                     findings.append(
                         ProbeFinding(
                             code="SESSION_ID_CROSS_TOKEN_HIJACK",

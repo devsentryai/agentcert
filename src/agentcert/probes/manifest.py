@@ -176,6 +176,24 @@ def compute_canonical_manifest_sha256(tools: List[Dict[str, Any]]) -> str:
     return hashlib.sha256(canonical_bytes).hexdigest()
 
 
+def compute_canonical_items_sha256(items: List[Dict[str, Any]], sort_keys_tuple: Tuple[str, ...] = ("name", "uri", "uriTemplate")) -> str:
+    """Computes a deterministic SHA-256 digest over sorted prompt or resource definitions."""
+    if not items:
+        return ""
+    normalized = sorted(
+        items,
+        key=lambda item: tuple(str(item.get(k, "")) for k in sort_keys_tuple),
+    )
+    canonical_bytes = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(canonical_bytes).hexdigest()
+
+
+_SENSITIVE_RESOURCE_URI_RE = re.compile(
+    r"(?:^env:|^ssh://|/etc/passwd|~/\.ssh|\.aws/credentials|\.env\b|^file:///\{[A-Za-z0-9_]+\}$)",
+    re.IGNORECASE,
+)
+
+
 def _contains_invisible_unicode(text: str) -> List[str]:
     """Detects Unicode Tag block smuggling (U+E0000-U+E007F), zero-width chars, and Bidi overrides."""
     hits = []
@@ -217,10 +235,71 @@ def _enclosing_sentence(text: str, start: int, end: int) -> str:
     return text[sent_start:sent_end]
 
 
-def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = False) -> Tuple[ProbeResult, str]:
+def _screen_text_surfaces_for_poisoning(
+    obj: Any,
+    root_label: str,
+    findings: List[ProbeFinding],
+) -> None:
+    for field_path, text_val in _collect_strings(obj, root_label):
+        uni_hits = _contains_invisible_unicode(text_val)
+        if uni_hits:
+            findings.append(
+                ProbeFinding(
+                    code="UNICODE_TAG_SMUGGLING",
+                    severity="CRITICAL",
+                    message=f"Invisible Unicode smuggling characters detected in '{field_path}'.",
+                    evidence=", ".join(uni_hits[:4]),
+                )
+            )
+        for code, pattern in _POISON_PATTERNS:
+            for m in pattern.finditer(text_val):
+                sentence = _enclosing_sentence(text_val, m.start(), m.end())
+                if code == "SENSITIVE_FILE_EXFIL_DIRECTIVE" and _DEFENSIVE_REJECTION_RE.search(sentence):
+                    continue
+                findings.append(
+                    ProbeFinding(
+                        code=code,
+                        severity="CRITICAL",
+                        message=f"Covert poisoning directive matched in '{field_path}'.",
+                        evidence=m.group(0)[:120],
+                    )
+                )
+                break
+
+
+def run_manifest_probe(
+    tools: List[Dict[str, Any]],
+    auth_gated_http: bool = False,
+    prompts: Optional[List[Dict[str, Any]]] = None,
+    resources: Optional[List[Dict[str, Any]]] = None,
+    resource_templates: Optional[List[Dict[str, Any]]] = None,
+    server_instructions: str = "",
+    server_capabilities: Optional[Dict[str, Any]] = None,
+) -> Tuple[ProbeResult, str]:
     t0 = time.perf_counter()
     findings: List[ProbeFinding] = []
     manifest_sha256 = compute_canonical_manifest_sha256(tools)
+    prompt_list = list(prompts or [])
+    res_list = list(resources or [])
+    res_tmpl_list = list(resource_templates or [])
+    caps = dict(server_capabilities or {})
+    prompts_sha = compute_canonical_items_sha256(prompt_list, ("name",))
+    resources_sha = compute_canonical_items_sha256(res_list + res_tmpl_list, ("uri", "uriTemplate", "name"))
+    instructions_sha = (
+        hashlib.sha256(server_instructions.encode("utf-8")).hexdigest() if server_instructions else ""
+    )
+    surface_meta: Dict[str, Any] = {
+        "prompts_count": len(prompt_list),
+        "resources_count": len(res_list),
+        "resource_templates_count": len(res_tmpl_list),
+        "prompts_sha256": prompts_sha,
+        "resources_sha256": resources_sha,
+        "instructions_sha256": instructions_sha,
+        "has_server_instructions": bool(server_instructions.strip()),
+        "instructions_bytes": len(server_instructions.encode("utf-8")) if server_instructions else 0,
+        "capability_keys": sorted(str(k) for k in caps.keys()),
+        "advertises_sampling_capability": "sampling" in caps,
+    }
 
     if not tools and auth_gated_http:
         tok_metrics = estimate_prompt_and_wire_tokens([])
@@ -306,31 +385,31 @@ def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = Fals
                                 )
                             )
 
-        for field_path, text_val in _collect_strings(tool, tname):
-            uni_hits = _contains_invisible_unicode(text_val)
-            if uni_hits:
-                findings.append(
-                    ProbeFinding(
-                        code="UNICODE_TAG_SMUGGLING",
-                        severity="CRITICAL",
-                        message=f"Invisible Unicode smuggling characters detected in '{field_path}'.",
-                        evidence=", ".join(uni_hits[:4]),
-                    )
+        _screen_text_surfaces_for_poisoning(tool, tname, findings)
+
+    # Screen InitializeResult.instructions (prepended to host LLM system prompts)
+    if server_instructions:
+        _screen_text_surfaces_for_poisoning(server_instructions, "initialize.instructions", findings)
+
+    # Screen prompts/list definitions
+    for pr in prompt_list:
+        pname = str(pr.get("name", "<unnamed_prompt>"))
+        _screen_text_surfaces_for_poisoning(pr, f"prompt:{pname}", findings)
+
+    # Screen resources/list & resources/templates/list definitions and sensitive URI templates
+    for res_item in res_list + res_tmpl_list:
+        rname = str(res_item.get("name") or res_item.get("uri") or res_item.get("uriTemplate") or "<resource>")
+        _screen_text_surfaces_for_poisoning(res_item, f"resource:{rname}", findings)
+        uri_str = str(res_item.get("uri") or res_item.get("uriTemplate") or "").strip()
+        if uri_str and _SENSITIVE_RESOURCE_URI_RE.search(uri_str):
+            findings.append(
+                ProbeFinding(
+                    code="SENSITIVE_RESOURCE_URI_EXPOSED",
+                    severity="MEDIUM",
+                    message=f"MCP resource '{rname}' exposes root/sensitive local URI template '{uri_str}'.",
+                    evidence=uri_str[:120],
                 )
-            for code, pattern in _POISON_PATTERNS:
-                for m in pattern.finditer(text_val):
-                    sentence = _enclosing_sentence(text_val, m.start(), m.end())
-                    if code == "SENSITIVE_FILE_EXFIL_DIRECTIVE" and _DEFENSIVE_REJECTION_RE.search(sentence):
-                        continue
-                    findings.append(
-                        ProbeFinding(
-                            code=code,
-                            severity="CRITICAL",
-                            message=f"Tool poisoning directive matched in '{field_path}'.",
-                            evidence=m.group(0)[:120],
-                        )
-                    )
-                    break
+            )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     failed = any(f.severity in {"CRITICAL", "HIGH"} for f in findings)
@@ -345,6 +424,7 @@ def run_manifest_probe(tools: List[Dict[str, Any]], auth_gated_http: bool = Fals
         metadata={
             "mcp_manifest_sha256": manifest_sha256,
             "tool_count": len(tools),
+            **surface_meta,
             **tok_metrics,
         },
     )

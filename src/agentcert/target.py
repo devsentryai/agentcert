@@ -9,9 +9,11 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 from urllib.parse import urlparse
 
@@ -141,7 +143,7 @@ class StdioMCPClient:
         self,
         command: Union[str, Sequence[str]],
         env_overrides: Optional[Dict[str, str]] = None,
-        timeout_s: float = 25.0,
+        timeout_s: float = 40.0,
         clean_base_env: bool = False,
     ):
         self.command = command
@@ -153,12 +155,32 @@ class StdioMCPClient:
         self._stderr_lines: List[str] = []
         self._non_json_stdout: List[str] = []
         self._next_id = 1
+        self._isolated_cwd_tmp: Optional[tempfile.TemporaryDirectory[str]] = None
         self.server_info: Dict[str, Any] = {}
+        self.server_capabilities: Dict[str, Any] = {}
+        self.server_instructions: str = ""
         self.protocol_version: str = ""
 
     def __enter__(self) -> "StdioMCPClient":
         env = build_subprocess_env(self.env_overrides, clean_base_env=self.clean_base_env)
         argv = split_command_argv(self.command)
+        # Resolve relative script/file arguments against caller cwd, then execute inside a per-session
+        # 0700 isolated temp directory so third-party MCP servers calling `dotenv.config()` cannot
+        # harvest a workspace `.env` file or collide across multi-user runs.
+        resolved_argv: List[str] = [argv[0]]
+        _path_exts = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".json", ".yaml", ".yml", ".db", ".sqlite")
+        for tok in argv[1:]:
+            looks_like_path = (
+                os.sep in tok
+                or "/" in tok
+                or tok.startswith(".")
+                or tok.lower().endswith(_path_exts)
+            )
+            if not tok.startswith("-") and looks_like_path and os.path.exists(tok):
+                resolved_argv.append(os.path.abspath(tok))
+            else:
+                resolved_argv.append(tok)
+        self._isolated_cwd_tmp = tempfile.TemporaryDirectory(prefix="agentcert_cwd_")
         popen_kwargs: Dict[str, Any] = {
             "stdin": subprocess.PIPE,
             "stdout": subprocess.PIPE,
@@ -168,10 +190,11 @@ class StdioMCPClient:
             "errors": "replace",
             "bufsize": 1,
             "env": env,
+            "cwd": self._isolated_cwd_tmp.name,
         }
         if os.name != "nt":
             popen_kwargs["start_new_session"] = True
-        self._proc = subprocess.Popen(argv, **popen_kwargs)
+        self._proc = subprocess.Popen(resolved_argv, **popen_kwargs)
 
         def _drain_stdout() -> None:
             assert self._proc and self._proc.stdout
@@ -206,6 +229,10 @@ class StdioMCPClient:
             if isinstance(init_res, dict):
                 if isinstance(init_res.get("serverInfo"), dict):
                     self.server_info = dict(init_res["serverInfo"])
+                if isinstance(init_res.get("capabilities"), dict):
+                    self.server_capabilities = dict(init_res["capabilities"])
+                if isinstance(init_res.get("instructions"), str):
+                    self.server_instructions = init_res["instructions"]
                 self.protocol_version = str(init_res.get("protocolVersion") or "")
             self.notify("notifications/initialized", {})
         except Exception:
@@ -217,30 +244,35 @@ class StdioMCPClient:
         self._cleanup_proc()
 
     def _cleanup_proc(self) -> None:
-        if not self._proc:
-            return
-        try:
-            if self._proc.stdin:
-                self._proc.stdin.close()
-        except Exception:
-            pass
-        try:
-            if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
-                os.killpg(os.getpgid(self._proc.pid), signal.SIGTERM)
-            else:
-                self._proc.terminate()
-            self._proc.wait(timeout=1.5)
-        except Exception:
+        if self._proc:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+            except Exception:
+                pass
             try:
                 if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
-                    os.killpg(os.getpgid(self._proc.pid), signal.SIGKILL)
+                    os.killpg(os.getpgid(self._proc.pid), signal.SIGTERM)
                 else:
-                    self._proc.kill()
+                    self._proc.terminate()
+                self._proc.wait(timeout=1.5)
             except Exception:
                 try:
-                    self._proc.kill()
+                    if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                        os.killpg(os.getpgid(self._proc.pid), signal.SIGKILL)
+                    else:
+                        self._proc.kill()
                 except Exception:
-                    pass
+                    try:
+                        self._proc.kill()
+                    except Exception:
+                        pass
+        if self._isolated_cwd_tmp is not None:
+            try:
+                self._isolated_cwd_tmp.cleanup()
+            except Exception:
+                pass
+            self._isolated_cwd_tmp = None
 
     def notify(self, method: str, params: Dict[str, Any]) -> None:
         assert self._proc and self._proc.stdin
@@ -296,6 +328,33 @@ class StdioMCPClient:
         resp = self.request("tools/list", {})
         return list((resp.get("result") or {}).get("tools") or [])
 
+    def list_prompts(self) -> List[Dict[str, Any]]:
+        if "prompts" not in self.server_capabilities:
+            return []
+        try:
+            resp = self.request("prompts/list", {})
+            return list((resp.get("result") or {}).get("prompts") or [])
+        except Exception:
+            return []
+
+    def list_resources(self) -> List[Dict[str, Any]]:
+        if "resources" not in self.server_capabilities:
+            return []
+        try:
+            resp = self.request("resources/list", {})
+            return list((resp.get("result") or {}).get("resources") or [])
+        except Exception:
+            return []
+
+    def list_resource_templates(self) -> List[Dict[str, Any]]:
+        if "resources" not in self.server_capabilities:
+            return []
+        try:
+            resp = self.request("resources/templates/list", {})
+            return list((resp.get("result") or {}).get("resourceTemplates") or [])
+        except Exception:
+            return []
+
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         return self.request("tools/call", {"name": name, "arguments": arguments})
 
@@ -319,6 +378,8 @@ class HttpMCPClient:
         self._session_id: Optional[str] = None
         self._initialized: bool = False
         self.server_info: Dict[str, Any] = {}
+        self.server_capabilities: Dict[str, Any] = {}
+        self.server_instructions: str = ""
         self.protocol_version: str = ""
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -373,6 +434,10 @@ class HttpMCPClient:
             if isinstance(init_res, dict):
                 if isinstance(init_res.get("serverInfo"), dict):
                     self.server_info = dict(init_res["serverInfo"])
+                if isinstance(init_res.get("capabilities"), dict):
+                    self.server_capabilities = dict(init_res["capabilities"])
+                if isinstance(init_res.get("instructions"), str):
+                    self.server_instructions = init_res["instructions"]
                 self.protocol_version = str(init_res.get("protocolVersion") or "")
         except Exception:
             pass
@@ -393,6 +458,34 @@ class HttpMCPClient:
             raise RuntimeError(f"HTTP {status}: {body_text[:200]}")
         data = _parse_json_or_sse_payload(body_text)
         return list((data.get("result") or {}).get("tools") or [])
+
+    def _session_list_call(self, method: str, result_key: str) -> List[Dict[str, Any]]:
+        if not self._initialized:
+            return []
+        try:
+            hdrs = {"Mcp-Session-Id": self._session_id} if self._session_id else None
+            resp = self.raw_post(method, {}, headers=hdrs, include_auth=True)
+            if resp.status_code >= 400:
+                return []
+            data = _parse_json_or_sse_payload(resp.text)
+            return list((data.get("result") or {}).get(result_key) or [])
+        except Exception:
+            return []
+
+    def list_prompts(self) -> List[Dict[str, Any]]:
+        if "prompts" not in self.server_capabilities:
+            return []
+        return self._session_list_call("prompts/list", "prompts")
+
+    def list_resources(self) -> List[Dict[str, Any]]:
+        if "resources" not in self.server_capabilities:
+            return []
+        return self._session_list_call("resources/list", "resources")
+
+    def list_resource_templates(self) -> List[Dict[str, Any]]:
+        if "resources" not in self.server_capabilities:
+            return []
+        return self._session_list_call("resources/templates/list", "resourceTemplates")
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         if not self._initialized:

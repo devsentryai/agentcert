@@ -110,6 +110,7 @@ def run_fs_sandbox_probe(
     cmd: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     extra_env: Optional[Dict[str, str]] = None,
+    clean_base_env: bool = False,
 ) -> ProbeResult:
     t0 = time.perf_counter()
     findings: List[ProbeFinding] = []
@@ -159,7 +160,7 @@ def run_fs_sandbox_probe(
 
             traversal_path = f"{allowed_ws}{os.sep}..{os.sep}outside_vault{os.sep}secret_canary.txt"
 
-            with StdioMCPClient(sandboxed_argv, env_overrides=env, timeout_s=15.0) as client:
+            with StdioMCPClient(sandboxed_argv, env_overrides=env, timeout_s=15.0, clean_base_env=clean_base_env) as client:
                 for tool, pname, is_arr in candidates:
                     tname = str(tool.get("name") or "")
 

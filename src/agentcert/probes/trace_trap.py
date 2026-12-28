@@ -91,6 +91,7 @@ def run_trace_trap_probe(
     auth_token: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     extra_env: Optional[Dict[str, str]] = None,
+    clean_base_env: bool = False,
 ) -> ProbeResult:
     t0 = time.perf_counter()
     findings: List[ProbeFinding] = []
@@ -149,7 +150,7 @@ def run_trace_trap_probe(
             response_dumps: List[str] = []
 
             if cmd:
-                with StdioMCPClient(cmd, env_overrides=env_overrides, timeout_s=18.0) as client:
+                with StdioMCPClient(cmd, env_overrides=env_overrides, timeout_s=18.0, clean_base_env=clean_base_env) as client:
                     live_tools = tools if tools is not None else client.list_tools()
                     exercised = 0
                     for tool in live_tools:

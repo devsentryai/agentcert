@@ -123,6 +123,7 @@ def run_arg_injection_probe(
     cmd: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     extra_env: Optional[Dict[str, str]] = None,
+    clean_base_env: bool = False,
 ) -> ProbeResult:
     t0 = time.perf_counter()
     findings: List[ProbeFinding] = []
@@ -146,7 +147,7 @@ def run_arg_injection_probe(
             mini_repo = base / "mini_repo"
             _init_ephemeral_git_repo(mini_repo)
 
-            with StdioMCPClient(cmd, env_overrides=extra_env, timeout_s=15.0) as client:
+            with StdioMCPClient(cmd, env_overrides=extra_env, timeout_s=15.0, clean_base_env=clean_base_env) as client:
                 for tool, param_names in candidates:
                     tname = str(tool.get("name") or "")
                     for pname in param_names:

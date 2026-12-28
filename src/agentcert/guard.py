@@ -22,9 +22,11 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from dataclasses import dataclass, field
@@ -347,7 +349,21 @@ def collect_sensitive_env_values(environ: Optional[Dict[str, str]] = None) -> Li
     """Collects non-trivial secret values from ambient `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PAT` env vars."""
     src = environ if environ is not None else dict(os.environ)
     secrets: Set[str] = set()
-    suffixes = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PAT", "_CREDENTIALS", "DATABASE_URL", "DSN")
+    suffixes = (
+        "_KEY",
+        "_TOKEN",
+        "_SECRET",
+        "_PASSWORD",
+        "_PAT",
+        "_CREDENTIALS",
+        "_CRED",
+        "_BEARER",
+        "_AUTH",
+        "_APIKEY",
+        "DATABASE_URL",
+        "DATABASE_URI",
+        "DSN",
+    )
     for k, v in src.items():
         ku = k.upper()
         val = (v or "").strip()
@@ -393,17 +409,35 @@ def run_stdio_guard_proxy(
     stderr = err_stream or sys.stderr
 
     argv = split_command_argv(upstream_cmd)
-    proc = subprocess.Popen(
-        argv,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
-        env=dict(os.environ),
-    )
+    resolved_argv: List[str] = [argv[0]]
+    _path_exts = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".json", ".yaml", ".yml", ".db", ".sqlite")
+    for tok in argv[1:]:
+        looks_like_path = (
+            os.sep in tok
+            or "/" in tok
+            or tok.startswith(".")
+            or tok.lower().endswith(_path_exts)
+        )
+        if not tok.startswith("-") and looks_like_path and os.path.exists(tok):
+            resolved_argv.append(os.path.abspath(tok))
+        else:
+            resolved_argv.append(tok)
+
+    isolated_cwd_tmp = tempfile.TemporaryDirectory(prefix="agentcert_guard_cwd_")
+    popen_kwargs: Dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+        "env": dict(os.environ),
+        "cwd": isolated_cwd_tmp.name,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(resolved_argv, **popen_kwargs)
 
     pending_methods: Dict[Any, str] = {}
     blocked_tools: Set[str] = set(policy.deny_tools)
@@ -551,10 +585,26 @@ def run_stdio_guard_proxy(
         try:
             if proc.stdin:
                 proc.stdin.close()
-            proc.terminate()
+            if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            else:
+                proc.terminate()
             proc.wait(timeout=2.0)
         except Exception:
-            proc.kill()
+            try:
+                if os.name != "nt" and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                else:
+                    proc.kill()
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         t_out.join(timeout=1.0)
+        try:
+            isolated_cwd_tmp.cleanup()
+        except Exception:
+            pass
 
     return 0

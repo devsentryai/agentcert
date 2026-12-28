@@ -92,11 +92,15 @@ def _workspace_candidate_paths(cwd: Optional[Path] = None) -> Set[Path]:
 
 def is_workspace_config_path(config_path: Path, cwd: Optional[Path] = None) -> bool:
     """Returns True if `config_path` is a repo/workspace-local MCP config under `cwd`."""
+    work = (cwd or Path.cwd()).resolve()
+    usr = Path.home().resolve()
+    if work == usr:
+        return False
     try:
         resolved = config_path.resolve()
     except OSError:
         return False
-    return resolved in _workspace_candidate_paths(cwd=cwd)
+    return resolved == work or work in resolved.parents or resolved in _workspace_candidate_paths(cwd=cwd)
 
 
 def discover_mcp_config_paths(
@@ -258,6 +262,91 @@ def _extract_package_spec_for_runner(runner: str, args: List[str]) -> Optional[s
     return explicit_pkg or (positional[0] if positional else None)
 
 
+_KNOWN_DEPRECATED_MCP_PACKAGES: Dict[str, Tuple[str, str]] = {
+    "@modelcontextprotocol/server-google-maps": (
+        "HIGH",
+        "Archived/EOL npm package with unpatched credential reflection in fetch error payloads (DS-ADV-2026-001, CWE-209; closed upstream without GHSA). Migrate off or wrap in `agentcert guard`.",
+    ),
+    "@modelcontextprotocol/server-brave-search": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to `@brave/brave-search-mcp-server`.",
+    ),
+    "@modelcontextprotocol/server-postgres": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to a maintained Postgres MCP provider.",
+    ),
+    "@modelcontextprotocol/server-github": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to `https://api.githubcopilot.com/mcp/` or `ghcr.io/github/github-mcp-server`.",
+    ),
+    "@modelcontextprotocol/server-gitlab": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to `@zereight/mcp-gitlab` or GitLab's official MCP integration.",
+    ),
+    "@modelcontextprotocol/server-slack": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to a maintained Slack MCP server.",
+    ),
+    "@modelcontextprotocol/server-puppeteer": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to `@playwright/mcp` or `chrome-devtools-mcp`.",
+    ),
+    "@modelcontextprotocol/server-sqlite": (
+        "MEDIUM",
+        "Archived reference npm package (servers-archived). Migrate to a maintained SQLite MCP server.",
+    ),
+    "server-perplexity-ask": (
+        "MEDIUM",
+        "Deprecated npm package. Migrate to official `@perplexity-ai/mcp-server`.",
+    ),
+    "@e2b/mcp-server": (
+        "MEDIUM",
+        "Deprecated npm package (`npm warn deprecated`). Verify upstream E2B replacement before production use.",
+    ),
+    "@browserbasehq/mcp-server-browserbase": (
+        "MEDIUM",
+        "Archived GitHub repository (`browserbase/mcp-server-browserbase`). Audit `.env` cwd exposure before running.",
+    ),
+    "@browserbasehq/mcp": (
+        "MEDIUM",
+        "Deprecated npm package (`This package is no longer maintained`).",
+    ),
+    "@pulumi/mcp-server": (
+        "MEDIUM",
+        "Deprecated npm package. Migrate to Pulumi Hosted MCP (`https://mcp.ai.pulumi.com/mcp`).",
+    ),
+    "@stripe/mcp": (
+        "MEDIUM",
+        "Deprecated local npm package. Migrate to Stripe Hosted OAuth 2.1 MCP (`https://mcp.stripe.com`).",
+    ),
+}
+
+
+def _extract_base_package_name(pkg_spec: str) -> str:
+    s = pkg_spec.strip()
+    if s.startswith("@"):
+        parts = s.split("@")
+        return f"@{parts[1]}" if len(parts) >= 2 else s
+    for sep in ("@", "==", ">=", "<=", "~="):
+        if sep in s:
+            return s.split(sep, 1)[0]
+    return s
+
+
+def _check_deprecated_package(command: str, args: List[str]) -> Optional[Tuple[str, str]]:
+    runner = _normalize_runner_name(command)
+    if runner not in {"npx", "bunx", "pnpx", "uvx"}:
+        return None
+    pkg = _extract_package_spec_for_runner(runner, args)
+    if not pkg:
+        return None
+    base_pkg = _extract_base_package_name(pkg).lower()
+    for known_pkg, (sev, note) in _KNOWN_DEPRECATED_MCP_PACKAGES.items():
+        if base_pkg == known_pkg.lower():
+            return sev, f"Package '{pkg}' is archived/deprecated ({note})"
+    return None
+
+
 def _check_unpinned_package(command: str, args: List[str]) -> Optional[str]:
     runner = _normalize_runner_name(command)
     if runner in {"npx", "bunx", "pnpx"}:
@@ -292,19 +381,30 @@ def audit_server_entry_static(name: str, spec: Dict[str, Any]) -> Dict[str, Any]
     if command:
         is_guarded, pinned_sha, unwrapped_cmd, unwrapped_args = _unwrap_guard_entry(command, args)
 
-    # 1. Floating @latest / unpinned package check (unless guarded with --pin-sha256)
-    if command and not (is_guarded and pinned_sha):
+    # 1. Archived / EOL package & floating @latest / unpinned package checks
+    if command:
         check_cmd = unwrapped_cmd or command
         check_args = unwrapped_args if unwrapped_cmd else args
-        unpinned_msg = _check_unpinned_package(check_cmd, check_args)
-        if unpinned_msg:
+        dep_hit = _check_deprecated_package(check_cmd, check_args)
+        if dep_hit:
+            dep_sev, dep_msg = dep_hit
             findings.append(
                 {
-                    "code": "UNPINNED_PACKAGE_VERSION",
-                    "severity": "MEDIUM",
-                    "message": unpinned_msg,
+                    "code": "ARCHIVED_OR_DEPRECATED_PACKAGE",
+                    "severity": dep_sev,
+                    "message": dep_msg,
                 }
             )
+        if not (is_guarded and pinned_sha):
+            unpinned_msg = _check_unpinned_package(check_cmd, check_args)
+            if unpinned_msg:
+                findings.append(
+                    {
+                        "code": "UNPINNED_PACKAGE_VERSION",
+                        "severity": "MEDIUM",
+                        "message": unpinned_msg,
+                    }
+                )
 
     # 2. Hardcoded plaintext secrets in `env` (NEVER include secret value!)
     env_block = spec.get("env")
@@ -471,10 +571,10 @@ def audit_single_server(
             cmd_display = " ".join(argv_list)
             p1 = run_transport_probe(cmd=cmd_display)
             p2, manifest_sha = run_manifest_probe(tools)
-            p3 = run_trace_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
-            p4 = run_ssrf_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
-            p5 = run_fs_sandbox_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
-            p6 = run_arg_injection_probe(cmd=argv_list, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
+            p3 = run_trace_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides, clean_base_env=True)  # type: ignore[arg-type]
+            p4 = run_ssrf_trap_probe(cmd=argv_list, tools=tools, extra_env=env_overrides, clean_base_env=True)  # type: ignore[arg-type]
+            p5 = run_fs_sandbox_probe(cmd=argv_list, tools=tools, extra_env=env_overrides, clean_base_env=True)  # type: ignore[arg-type]
+            p6 = run_arg_injection_probe(cmd=argv_list, tools=tools, extra_env=env_overrides, clean_base_env=True)  # type: ignore[arg-type]
             probe_results = [p1, p2, p3, p4, p5, p6]
         elif url:
             bearer = _extract_bearer_token(spec)
@@ -598,6 +698,7 @@ def build_locked_mcp_config(
             )
             if strip_exec and has_exec_finding:
                 guard_args.append("--strip-exec")
+            guard_args.append("--resolve-dns")
 
             guard_args.extend(["--", cmd, *args])
             spec["command"] = "uvx"

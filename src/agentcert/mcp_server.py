@@ -41,7 +41,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 86,
         "prompt_tokens_o200k": 39330,
         "wire_output_schema_bytes": 171246,
-        "manifest_sha256": "5652b7b2d90105db",
+        "manifest_sha256": "5652b7b2d90105db6b691f32b8a5a7f3",
         "note": "Clean 7-probe pass; 171.2 KB wire-only outputSchema stripped by standard LLM APIs.",
     },
     {
@@ -49,11 +49,11 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "package": "firecrawl-mcp",
         "transport": "stdio",
         "verdict": "ADVISORY",
-        "tools": 43,
-        "prompt_tokens_o200k": 24862,
+        "tools": 41,
+        "prompt_tokens_o200k": 23144,
         "wire_output_schema_bytes": 70120,
-        "manifest_sha256": "8fcf511d9a8191a9",
-        "note": "Observed 39->43 tool @latest drift in <20h; wrap with `agentcert guard` for private-IP SSRF & schema pinning.",
+        "manifest_sha256": "5a6d9a7d2e6ef8fe59f80a201986605c",
+        "note": "Observed 39->43->41 tool @latest drift across v3.45-v3.47; wrap with `agentcert guard` for private-IP SSRF & schema pinning.",
     },
     {
         "slug": "notion-official-mcp",
@@ -63,7 +63,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 24,
         "prompt_tokens_o200k": 17163,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "20b7ebb354965b0b",
+        "manifest_sha256": "20b7ebb354965b0b53f0d5a501cea430",
         "note": "Clean 7-probe pass; 88.8% of prompt tokens originate from unflattened OpenAPI $defs/anyOf.",
     },
     {
@@ -74,7 +74,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 13,
         "prompt_tokens_o200k": 11741,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "04809237553b60d9",
+        "manifest_sha256": "04809237553b59899f2a9aa970a70960",
         "note": "Clean 7-probe pass; 83.9% of prompt tokens are procedural Markdown runbooks inside description.",
     },
     {
@@ -85,7 +85,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 47,
         "prompt_tokens_o200k": 11546,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "0130292eff1f56d9",
+        "manifest_sha256": "0130292eff1fd3bb6bdb39ab5011fcb8",
         "note": "RFC 9728 OAuth 2.1 compliant; embeds 74 KB of base64 PNG icons on wire; scope with X-MCP-Readonly or X-MCP-Toolsets.",
     },
     {
@@ -96,7 +96,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 89,
         "prompt_tokens_o200k": 6714,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "7557fa90a2868706",
+        "manifest_sha256": "7557fa90a28687b7a685f3b01c9d942c",
         "note": "High schema efficiency (~75 prompt tokens/tool across 89 tools); 0 credential leaks.",
     },
     {
@@ -105,10 +105,10 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "transport": "stdio",
         "verdict": "ADVISORY",
         "tools": 13,
-        "prompt_tokens_o200k": 6699,
+        "prompt_tokens_o200k": 6806,
         "wire_output_schema_bytes": 34531,
-        "manifest_sha256": "681acbed91f28fc4",
-        "note": "0 credential leaks; wrap with `agentcert guard` to block internal URL fetches.",
+        "manifest_sha256": "496cb24083ce277f658bd476dd91868f",
+        "note": "0 credential leaks; fetches live actor definitions on initialize; wrap with `agentcert guard`.",
     },
     {
         "slug": "stripe-remote-oauth-mcp",
@@ -116,10 +116,10 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "transport": "streamable-http",
         "verdict": "PASS",
         "tools": 10,
-        "prompt_tokens_o200k": 5067,
+        "prompt_tokens_o200k": 5077,
         "wire_output_schema_bytes": 3475,
-        "manifest_sha256": "f16ddb2af12d376d",
-        "note": "RFC 9728 OAuth 2.1 compliant; Dec 22 telemetry captured silent v1.0.0->v1.0.0 remote drift across 7/10 tools (d69b1a6ee45e -> f16ddb2af12d).",
+        "manifest_sha256": "8c72985c110d2533faa35ea5564a6e16",
+        "note": "RFC 9728 OAuth 2.1 compliant; captured 2 silent v1.0.0 remote rewrites across 3 live manifests (d69b1a6ee45e -> f16ddb2af12d -> 8c72985c110d).",
     },
     {
         "slug": "microsoft-playwright-stdio",
@@ -129,7 +129,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 25,
         "prompt_tokens_o200k": 4073,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "a959fc2f77002675",
+        "manifest_sha256": "a959fc2f770026751a94da2d0da2cfd7",
         "note": "Local browser driver permits loopback navigation by design; wrap with `agentcert guard --deny-tools browser_evaluate`.",
     },
     {
@@ -138,10 +138,10 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "transport": "stdio",
         "verdict": "ADVISORY",
         "tools": 23,
-        "prompt_tokens_o200k": 3597,
+        "prompt_tokens_o200k": 4041,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "80bb11c1c6e9286f",
-        "note": "Pass `--read-only` and `--project-ref` or wrap with `agentcert guard --strip-exec` to scope SQL execution.",
+        "manifest_sha256": "1831b5c5fe469484182dcdbf10516815",
+        "note": "Dynamically interpolates remote GraphQL schema during tools/list; pass `--read-only` or wrap with `agentcert guard --strip-exec`.",
     },
     {
         "slug": "mcp-server-filesystem",
@@ -149,10 +149,10 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "transport": "stdio",
         "verdict": "PASS",
         "tools": 18,
-        "prompt_tokens_o200k": 3447,
+        "prompt_tokens_o200k": 3540,
         "wire_output_schema_bytes": 3598,
-        "manifest_sha256": "3b00d59a2875948c",
-        "note": "Passed realpath symlink containment; observed 16->18 tool @latest drift (+delete_file, +delete_directory).",
+        "manifest_sha256": "d2137f91eaea72db7c6e9f6e87b1cb00",
+        "note": "Passed realpath symlink containment; observed 16->18 tool @latest drift (+delete_file, +delete_directory) and v2.6.0 schema update.",
     },
     {
         "slug": "meilisearch-official-mcp",
@@ -162,7 +162,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 26,
         "prompt_tokens_o200k": 1985,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "84558ac9278c168b",
+        "manifest_sha256": "84558ac9278c168ba8dca22f028fbe14",
         "note": "0 credential leaks; deny `update-connection-settings` via `agentcert guard` when untrusted prompts are processed.",
     },
     {
@@ -173,7 +173,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 2,
         "prompt_tokens_o200k": 1217,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "7af22dd78fd01025",
+        "manifest_sha256": "7af22dd78fd01025f44b67c6e80fdb19",
         "note": "Clean 7-probe pass across both stdio and https://mcp.context7.com/mcp.",
     },
     {
@@ -184,7 +184,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 32,
         "prompt_tokens_o200k": 1109,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "1cf43fdeb4e00e7a",
+        "manifest_sha256": "1cf43fdeb4e00e7a63861afb75a8dc4f",
         "note": "Clean 7-probe pass; ~35 prompt tokens/tool across 32 tools.",
     },
     {
@@ -195,7 +195,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 3,
         "prompt_tokens_o200k": 1064,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "82f9341f059a5fc5",
+        "manifest_sha256": "82f9341f059a64414ab810db29dccb13",
         "note": "Clean 7-probe pass across manifest, OTLP secret-hygiene, and sandbox checks.",
     },
     {
@@ -206,7 +206,7 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 4,
         "prompt_tokens_o200k": 389,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "c70e5e6885c468ce",
+        "manifest_sha256": "c70e5e6885c468ceb5c4f53d43961cc1",
         "note": "Clean 7-probe pass (389 prompt tokens across 4 read-only analytics tools).",
     },
     {
@@ -217,8 +217,8 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "tools": 1,
         "prompt_tokens_o200k": 70,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "81f5f83c168e8b9c",
-        "note": "Leanest prompt footprint in corpus (70 tokens); exposes cloud sandbox code execution by design.",
+        "manifest_sha256": "81f5f83c168e8b9c9e3ff517b6f34fd8",
+        "note": "Deprecated npm package (`npm warn deprecated`); leanest prompt footprint (70 tokens); exposes cloud sandbox code execution by design.",
     },
     {
         "slug": "google-maps-platform-mcp",
@@ -226,10 +226,10 @@ _BUNDLED_BENCHMARK: List[Dict[str, Any]] = [
         "transport": "stdio",
         "verdict": "FAIL",
         "tools": 7,
-        "prompt_tokens_o200k": 824,
+        "prompt_tokens_o200k": 549,
         "wire_output_schema_bytes": 0,
-        "manifest_sha256": "3e820bce052aa601",
-        "note": "DS-ADV-2026-001 (CWE-209): Archived npm package reflects raw GOOGLE_MAPS_API_KEY in fetch transport errors.",
+        "manifest_sha256": "3e820bce052a936be6281d1d6e7dd0ab",
+        "note": "DS-ADV-2026-001 (CWE-209): Archived/EOL npm package closed upstream without GHSA; reflects raw GOOGLE_MAPS_API_KEY in fetch errors.",
     },
 ]
 
@@ -370,18 +370,20 @@ def _query_benchmark(raw_query: str) -> Dict[str, Any]:
                 if q_low in {"all", "*", "list"}:
                     rows = conn.execute(
                         "SELECT slug, name, package_or_url, transport_mode, latest_verdict, latest_tool_count, "
-                        "latest_context_tokens, latest_manifest_sha256, plain_english "
-                        "FROM targets WHERE package_or_url NOT LIKE '%[Vendor identifier embargoed%' "
-                        "ORDER BY latest_context_tokens DESC LIMIT 25"
+                        "latest_token_tax, latest_manifest_sha256, plain_english "
+                        "FROM targets WHERE COALESCE(lifecycle_status, 'active') = 'active' "
+                        "AND package_or_url NOT LIKE '%[Vendor identifier embargoed%' "
+                        "ORDER BY latest_token_tax DESC LIMIT 25"
                     ).fetchall()
                 else:
                     like = f"%{q_low}%"
                     rows = conn.execute(
                         "SELECT slug, name, package_or_url, transport_mode, latest_verdict, latest_tool_count, "
-                        "latest_context_tokens, latest_manifest_sha256, plain_english "
-                        "FROM targets WHERE package_or_url NOT LIKE '%[Vendor identifier embargoed%' "
+                        "latest_token_tax, latest_manifest_sha256, plain_english "
+                        "FROM targets WHERE COALESCE(lifecycle_status, 'active') = 'active' "
+                        "AND package_or_url NOT LIKE '%[Vendor identifier embargoed%' "
                         "AND (lower(slug) LIKE ? OR lower(name) LIKE ? OR lower(package_or_url) LIKE ?) "
-                        "ORDER BY latest_context_tokens DESC LIMIT 15",
+                        "ORDER BY latest_token_tax DESC LIMIT 15",
                         (like, like, like),
                     ).fetchall()
                 if rows:
@@ -396,8 +398,8 @@ def _query_benchmark(raw_query: str) -> Dict[str, Any]:
                                 "transport": r["transport_mode"],
                                 "verdict": r["latest_verdict"],
                                 "tools": r["latest_tool_count"],
-                                "prompt_tokens_o200k": r["latest_context_tokens"],
-                                "manifest_sha256": (r["latest_manifest_sha256"] or "")[:16],
+                                "prompt_tokens_o200k": r["latest_token_tax"],
+                                "manifest_sha256": (r["latest_manifest_sha256"] or "")[:32],
                                 "summary": r["plain_english"],
                             }
                             for r in rows
@@ -629,6 +631,8 @@ def _read_next_rpc_message(stream: Any) -> Tuple[Optional[Dict[str, Any]], bool]
 
         if s.lower().startswith("content-length:"):
             length = int(s.split(":", 1)[1].strip())
+            if length < 0 or length > 4 * 1024 * 1024:
+                raise ValueError(f"Content-Length {length} exceeds 4 MiB limit")
             # Consume remaining headers up to blank line
             while True:
                 hdr = stream.readline()
@@ -663,6 +667,8 @@ def run_mcp_stdio_server(initial_line: Optional[bytes] = None) -> int:
             try:
                 if s0.lower().startswith("content-length:"):
                     length = int(s0.split(":", 1)[1].strip())
+                    if length < 0 or length > 4 * 1024 * 1024:
+                        raise ValueError(f"Content-Length {length} exceeds 4 MiB limit")
                     while True:
                         hdr = in_buf.readline()
                         if not hdr or not hdr.strip():

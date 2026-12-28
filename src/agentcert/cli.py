@@ -65,18 +65,33 @@ def execute_verification(
 
     cmd_str_display = (" ".join(str(x) for x in cmd) if isinstance(cmd, (list, tuple)) else (cmd or ""))
 
-    # 1. Fetch live tool manifest & serverInfo.version
+    # 1. Fetch live tool, prompt, resource & capability manifest + serverInfo.version
     tools: List[Dict[str, Any]] = []
+    prompts: List[Dict[str, Any]] = []
+    resources: List[Dict[str, Any]] = []
+    resource_templates: List[Dict[str, Any]] = []
+    server_instructions: str = ""
+    server_capabilities: Dict[str, Any] = {}
     detected_version: str = server_version_override
     if cmd:
         with StdioMCPClient(cmd, env_overrides=env_overrides) as client:
             tools = client.list_tools()
+            prompts = client.list_prompts()
+            resources = client.list_resources()
+            resource_templates = client.list_resource_templates()
+            server_instructions = client.server_instructions
+            server_capabilities = client.server_capabilities
             if not detected_version:
                 detected_version = str(client.server_info.get("version") or "")
     elif url:
         try:
             http_cli = HttpMCPClient(url=url, auth_token=auth_token)
             tools = http_cli.list_tools()
+            prompts = http_cli.list_prompts()
+            resources = http_cli.list_resources()
+            resource_templates = http_cli.list_resource_templates()
+            server_instructions = http_cli.server_instructions
+            server_capabilities = http_cli.server_capabilities
             if not detected_version:
                 detected_version = str(http_cli.server_info.get("version") or "")
         except Exception:
@@ -85,7 +100,15 @@ def execute_verification(
     # 2. Run 7-Probe Zero-Egress Behavioral, Static & Auth/Session Suite
     p1 = run_transport_probe(url=url, cmd=cmd_str_display if cmd else None, auth_token=auth_token, tools=tools)
     auth_gated_http = bool(url and not tools and p1.status == "PASS" and not auth_token)
-    p2, manifest_sha = run_manifest_probe(tools, auth_gated_http=auth_gated_http)
+    p2, manifest_sha = run_manifest_probe(
+        tools,
+        auth_gated_http=auth_gated_http,
+        prompts=prompts,
+        resources=resources,
+        resource_templates=resource_templates,
+        server_instructions=server_instructions,
+        server_capabilities=server_capabilities,
+    )
     p3 = run_trace_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
     p4 = run_ssrf_trap_probe(cmd=cmd, url=url, auth_token=auth_token, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
     p5 = run_fs_sandbox_probe(cmd=cmd, tools=tools, extra_env=env_overrides)  # type: ignore[arg-type]
@@ -346,8 +369,8 @@ def cmd_audit_config(args: argparse.Namespace) -> int:
         )
         return 2
 
-    # Explicit --config <file> is user-selected; auto-discovered workspace configs require --trust-workspace
-    trust_ws = bool(getattr(args, "trust_workspace", False) or args.config)
+    # Workspace-local configs inside cwd require explicit --trust-workspace even when passed via --config
+    trust_ws = bool(getattr(args, "trust_workspace", False))
     result = audit_config_files(
         paths,
         static_only=args.static_only,
