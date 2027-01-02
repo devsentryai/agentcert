@@ -165,10 +165,11 @@ We benchmarked **54 active open-source & commercial vendor MCP configurations** 
 
 ---
 
-## GitHub Action (`action.yml`)
+## Zero-Laptop CI/CD Gates (`GitHub Actions` & `GitLab CI`)
 
-Gate every release PR and publish a signed `/.well-known/agentcert.json` receipt:
+Enforce MCP schema, secret-hygiene, and archived-package checks centrally in CI/CD without installing anything on developer laptops:
 
+### GitHub Actions (`action.yml`)
 ```yaml
 - uses: devsentryai/agentcert@v0
   with:
@@ -176,6 +177,16 @@ Gate every release PR and publish a signed `/.well-known/agentcert.json` receipt
     domain: "mcp.acmecorp.com"
     visibility: "public"
     out: ".well-known/agentcert.json"
+```
+
+### GitLab CI (`.gitlab-ci.yml`)
+```yaml
+mcp_security_gate:
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+  stage: test
+  script:
+    - uvx devsentry-agentcert audit-config --config .mcp.json --static-only
+    - uvx devsentry-agentcert verify --cmd "python -m my_mcp_server" --domain mcp.acmecorp.com --out agentcert.json
 ```
 
 ---
