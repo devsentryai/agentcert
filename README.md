@@ -5,7 +5,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Zero Cloud Egress](https://img.shields.io/badge/privacy-zero--egress%20local-10b981.svg)](#7-probe-zero-config-behavioral-static--session-binding-engine)
 [![Glama MCP Score](https://glama.ai/mcp/servers/devsentryai/agentcert/badges/score.svg)](https://glama.ai/mcp/servers/devsentryai/agentcert)
-[![Benchmark](https://img.shields.io/badge/registry-51%20MCP%20configs%20audited-38bdf8.svg)](#december-2026-empirical-mcp-benchmark--security-advisories)
+[![Benchmark](https://img.shields.io/badge/registry-54%20active%20MCP%20configs%20audited-38bdf8.svg)](#empirical-mcp-benchmark--security-advisories)
 
 `AgentCert` is an open-source zero-egress security crash-tester, Ed25519 receipt verifier, and `stdio` runtime lockfile/SSRF firewall (`agentcert guard`) for **Model Context Protocol (MCP)** servers and enterprise AI agents.
 
@@ -46,7 +46,7 @@ uvx devsentry-agentcert audit-config --config ~/.cursor/mcp.json --strip-exec --
 ```bash
 # Audit a local stdio MCP package and emit a signed Ed25519 receipt + HTML report
 uvx devsentry-agentcert verify \
-  --cmd "npx -y @upstash/context7-mcp@4.9.20" \
+  --cmd "npx -y @upstash/context7-mcp@4.9.22" \
   --domain context7.com \
   --out .well-known/agentcert.json \
   --html report.html
@@ -69,11 +69,11 @@ Drop `agentcert guard` (or `uvx devsentry-agentcert guard`) directly into Cursor
       "args": [
         "devsentry-agentcert",
         "guard",
-        "--pin-sha256", "7af22dd78fd01025f44b67c6e80fdb19",
+        "--pin-sha256", "c25831a55d1d9114b3f7f3abb13d6a4b",
         "--strip-exec",
         "--resolve-dns",
         "--",
-        "npx", "-y", "@upstash/context7-mcp@4.9.20"
+        "npx", "-y", "@upstash/context7-mcp@4.9.22"
       ]
     }
   }
@@ -133,16 +133,19 @@ You can inspect **[devsentryai/agentcert on Glama](https://glama.ai/mcp/servers/
 
 ---
 
-## December 2026: Empirical MCP Benchmark & Security Advisories
+## Empirical MCP Benchmark & Security Advisories (`Dec 2026 – Jan 2027`)
 
-We benchmarked **51 open-source & commercial vendor MCP configurations** (`49` public + `2` under active vendor CVD embargo; live registry & technical monograph at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)** and **[devsentry.ai/research](https://devsentry.ai/research/mcp-token-tax-and-schema-drift/)**):
+We benchmarked **54 active open-source & commercial vendor MCP configurations** (`+11` archived/deprecated baseline packages and `1` active vendor CVD embargo; interactive registry & technical monograph at **[devsentry.ai/agentcert](https://devsentry.ai/agentcert/)** and **[devsentry.ai/research](https://devsentry.ai/research/mcp-token-tax-and-schema-drift/)**):
 
-| Posture | Count | Summary |
+| Observed Posture | Count | Summary |
 | :--- | :---: | :--- |
-| **Verified Tool Schemas** | `26` | • **`@upstash/context7-mcp`** (`stdio` & `https://mcp.context7.com/mcp`), **GitHub Remote MCP (`api.githubcopilot.com/mcp/`)**, **Stripe Remote MCP (`mcp.stripe.com`)**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`@pulumi/mcp-server`**, **`mongodb-mcp-server`**, **`awslabs.aws-documentation-mcp-server`**, **`server-filesystem`**, **`mcp-server-git`**, and 13 additional verified packages. |
-| **Fail-Closed OAuth 2.1 / HTTP 401 Gates** | `5` | • Remote SaaS Streamable-HTTP endpoints enforcing mandatory `HTTP 401` + RFC 9728 OAuth 2.1 Protected Resource Metadata before exposing any tools (`mcp.linear.app`, `mcp.notion.com`, `mcp.sentry.dev`, `mcp.vercel.com`, `mcp.paypal.com`). |
-| **Runtime Scoping Advised** | `17` | • High-agency execution or broad external URL-fetch MCP servers recommended for `uvx devsentry-agentcert guard --pin-sha256` lockfile and egress scoping. |
-| **Coordinated Disclosures** | `3` | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — Archived/EOL npm)**: Credential reflection in network-failure error output (`CWE-209`).<br>• **`DS-ADV-2026-002` & `DS-ADV-2026-003` (`[Active Vendor CVD Embargo]`)**: All vendor, package, classification, and reproduction details withheld pending upstream patch release and vendor pre-publication review. |
+| **`0` Probe Fails (Tested Tool Schemas)** | `23` | • **`@upstash/context7-mcp`** (`stdio` & `https://mcp.context7.com/mcp`), **GitHub Remote MCP (`api.githubcopilot.com/mcp/`)**, **Stripe Remote MCP (`mcp.stripe.com`)**, **Pulumi Hosted Remote MCP (`api.pulumi.com/mcp`)**, **Hugging Face Remote MCP (`huggingface.co/mcp`)**, **`@notionhq/notion-mcp-server`**, **`@circleci/mcp-server-circleci`**, **`exa-mcp-server`**, **`@raygun.io/mcp-server-raygun`**, **`mongodb-mcp-server`**, **`awslabs.aws-documentation-mcp-server`**, **`server-filesystem`**, **`mcp-server-git`**, and additional clean baselines. |
+| **Fail-Closed OAuth 2.1 / HTTP 401 Gates** | `5` | • Remote SaaS Streamable-HTTP endpoints enforcing mandatory `HTTP 401` + RFC 9728 OAuth 2.1 Protected Resource Metadata before exposing any tools (`mcp.cloudflare.com`, `mcp.notion.com`, `mcp.sentry.dev`, `mcp.vercel.com`, `mcp.paypal.com`). |
+| **Runtime Scoping Advised** | `26` | • High-agency execution, database/cloud mutation, or unconstrained external URL-fetch MCP servers (including authenticated `mcp.linear.app`, `mcp.neon.tech`, `mcp.posthog.com`, `mcp.supabase.com`, `firecrawl-mcp`, `@sentry/mcp-server`) recommended for `uvx devsentry-agentcert guard --pin-sha256` or Read-Only OAuth scoping. |
+| **Archived / Deprecated Baseline (`npm audit = 0`)** | `11` | • Legacy tutorial packages (`@modelcontextprotocol/server-google-maps`, `server-github`, `server-postgres`, `@pulumi/mcp-server`, `server-perplexity-ask`, etc.) flagged automatically by `audit-config` (`ARCHIVED_OR_DEPRECATED_PACKAGE`). |
+| **Coordinated Disclosures** | `3 filed` (`1` active embargo) | • **`DS-ADV-2026-001` (`@modelcontextprotocol/server-google-maps@0.6.2` — Closed EOL / No GHSA)**: Credential reflection in network-failure error output (`CWE-209`); upstream confirmed no GHSA is issued for `servers-archived`.<br>• **`DS-ADV-2026-002` (`[Active Vendor CVD Embargo]`)**: Vendor, package, and reproduction details withheld pending upstream patch release and vendor pre-publication review.<br>• **`DS-ADV-2026-003` (`@modelcontextprotocol/server-everything` — Closed Upstream)**: Missing `Host` header check without `Origin` ruled defense-in-depth because `v2.1.0+` `Origin` `HTTP 403` validation (`GHSA-mvf5-2qqv-rg3c`) blocks browser DNS-rebinding `POST`s. |
+
+> *Automated behavioral risk telemetry & point-in-time test evidence — not an accredited conformity certification or warranty of safety.*
 
 ---
 
